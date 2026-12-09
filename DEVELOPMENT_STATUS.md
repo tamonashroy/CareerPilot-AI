@@ -1,78 +1,79 @@
 # Development status
 
-**Current increment:** 1 (Accounts and isolation) is complete and merged (PR #4), apart from a real Google sign-in, which needs credentials. Increment 0 (Foundation) is merged.
-**Last updated:** 2026-12-09
+**Current increment:** 2 (Profile from CV) is built on branch `feat/increment-2`, not yet merged. Real AI extraction is **blocked until an `ANTHROPIC_API_KEY` is set**; everything else works now. Increments 0 and 1 are merged.
+**Last updated:** 2026-12-10
 
-## Roadmap "done when" for Increment 1
+## Roadmap "done when" for Increment 2
 
 | Criterion | Result |
 |---|---|
-| I can create an account and sign in with email | Passed: by hand against the Compose stack, and in the Playwright test. |
-| I can sign in with Google | **Blocked (needs Google OAuth credentials).** The full flow passes against a fake Google in tests; it hasn't been tried with real Google. |
-| The isolation test passes | Passed (`tests/test_isolation.py`). |
+| I can upload my CV and end with a confirmed profile I trust | **Partly done.** Upload, parsing, review, confirm, manual entry and versions all work against the Compose stack. The AI step is tested with the mock provider only, so a real CV hasn't been run through Claude yet. |
 
 ## Features
 
 | Feature | Status |
 |---|---|
-| Register, verify email, resend verification | Implemented & tested |
-| Log in, log out, server-side sessions (14 days idle, 30 days total) | Implemented & tested |
-| Forgot and reset password (signs out everywhere) | Implemented & tested |
-| Google sign-in (OIDC with PKCE, state, nonce) | Implemented & tested against a fake Google; **blocked (needs Google OAuth credentials)** for a real sign-in |
-| CSRF protection (signed double-submit token, Origin check) | Implemented & tested |
-| Rate limiting on sign-in, registration and email endpoints | Implemented & tested |
-| Roles (`user`, `admin`), `require_role`, admin user list | Implemented & tested |
-| `make-admin` and `prune-auth` CLI commands | Implemented & tested |
-| `require_feature()` seam with `features` / `user_features` | Implemented & tested |
-| Account data export (JSON) | Implemented & tested |
-| Account deletion (cascades to everything owned) | Implemented & tested |
-| Active sessions list and remote sign-out | Implemented & tested |
-| Cross-user isolation (owner-scoped helpers and tests) | Implemented & tested |
-| Account emails through the job queue | Implemented & tested, with the console sender only. A real provider is not started (needed before deployment). |
-| Sign-in, sign-up, email link, reset and account pages | Implemented & tested (Vitest; Playwright for the main flow; light and dark checked with headless Chromium screenshots) |
-| Increment 0 features (settings, logs, errors, headers, probes, migrations, queue, worker, shell, theme, CI) | Implemented & tested |
-| Increments 2–7 | Not started |
+| CV upload (PDF/DOCX, magic-byte type check, 10 MB limit, duplicate upload returns the first) | Implemented & tested |
+| Original kept untouched and downloadable | Implemented & tested |
+| Text extraction in a child process (timeout; 1 GB memory limit on Linux) | Implemented & tested |
+| Clear rejection of password-protected, corrupted, scanned (no text) and oversized files | Implemented & tested |
+| `cv.extract` background job (idempotent, one active run per CV, retries transient AI errors) | Implemented & tested |
+| AI extraction with Claude (`LLMProvider`, structured outputs, refusal fallback) | Implemented, untested against the real API: **blocked (needs `ANTHROPIC_API_KEY`)**. Tested with the mock provider. |
+| Validation, one retry with the errors, clean failure that leaves the profile unchanged | Implemented & tested |
+| Quote check: drops extracted facts whose source passage isn't in the CV | Implemented & tested |
+| AI call log (`ai_calls`: model, prompt version, tokens, cost, latency) | Implemented & tested |
+| Review screen: fact beside its CV passage; confirm, edit, discard, confirm a whole section | Implemented & tested |
+| Manual add/edit/delete for every section | Implemented & tested |
+| Skills: name, proficiency, last used, links to supporting experience/projects/education/certifications | Implemented & tested |
+| Profile versions (full snapshot on every confirmed change) and history page | Implemented & tested |
+| Profile in the account export; account deletion removes profile rows and stored files | Implemented & tested |
+| Cross-user isolation for CVs, files, facts, links and versions | Implemented & tested |
+| `cv_import` feature flag on upload and re-run (`require_feature`) | Implemented & tested |
+| Google sign-in with real credentials | Credentials are now in `.env`, and the stack redirects to Google correctly. **The round trip hasn't been tried by hand yet** (no callback has reached the API). |
+| Increments 0–1 features | Implemented & tested (see git history for details) |
+| Increments 3–7 | Not started |
 
-No features are mocked. Development emails go to the worker's log, by design.
+Nothing in development shows mocked data: `LLM_PROVIDER=mock` is refused unless `APP_ENV=test`.
 
-## Latest check results (2026-12-09)
+## Latest check results (2026-12-10)
 
 **Backend** (against the Compose database on port 5433, `REQUIRE_DB_TESTS=1`):
-- Ruff lint: all checks passed. Ruff format: 64 files already formatted.
-- mypy: no issues in 45 source files.
-- pytest: 100 passed.
-- `alembic check` against a fresh database: no differences between the models and the migrations. Downgrading to 0002 and upgrading again works (also covered by `test_migrations.py`).
+- Ruff lint: all checks passed. Ruff format: 87 files already formatted.
+- mypy: no issues in 60 source files.
+- pytest: **156 passed** (100 before this increment; 56 new across parsing, AI service, extraction, facts/versions and isolation).
+- `alembic check` on a fresh database: no differences between the models and the migrations. The 0004 downgrade and upgrade are covered by `test_migrations.py`.
 
 **Frontend:**
 - ESLint, Prettier and `tsc`: clean.
-- Vitest: 37 passed.
-- Production build: OK (Vite warns that the bundle is over 500 kB; harmless for now).
-- Playwright against the running stack: 1 passed (register → confirm via the emailed link → sign in → sign out → `/account` redirects to sign-in).
+- Vitest: **53 passed** (15 new profile-page tests, plus a filename-parsing test).
+- Production build: OK. `npm audit --omit=dev`: 0 vulnerabilities.
+- Playwright against the rebuilt stack: **2 passed** (sign-up and sign-in; building a profile by hand with skill evidence and history).
+- Light and dark themes checked with headless Chromium screenshots of the profile and import pages.
 
-**Manual checks against `docker compose up -d --build`:**
+**Manual checks against `docker compose up -d --build`** (scripted with httpx through the web proxy):
 
 | Check | Result |
 |---|---|
-| Register through the web proxy | 202 |
-| Sign in before confirming | 403 `email_not_verified` |
-| Confirmation link in `docker compose logs worker`, then verify | 200 |
-| Sign in, `GET /auth/me`, list sessions | 200, with the right user and one session |
-| Download the export | `Content-Disposition: attachment` |
+| Upload a text file named `cv.pdf` | 422 `file_type_unsupported` |
+| Upload an 11 MB file | 413 `file_too_large` |
+| Upload a password-protected PDF | 202, then the run fails with `password_protected` and a clear message |
+| Upload a valid PDF with no API key | 202, then the run fails with `ai_not_configured` |
+| Download the original | Bytes identical to the upload |
 | Write with `Origin: https://evil.example` | 403 `csrf_failed` |
-| `make-admin`, then `GET /admin/users` | Role changed; list returned |
-| Six wrong passwords in a row | 401 ×3, then 429 (the earlier two sign-ins count toward the 5-per-minute limit) |
-| Delete the account, then `GET /auth/me` | 204, then 401 |
+| Delete the account | 204; the owner's folder in the `cv-storage` volume is gone |
 
 ## Known issues
 
-- **Google sign-in hasn't been tried for real.** It needs an OAuth client ID and secret (see README).
-- **Per-IP rate limits see the proxy's address in Compose.** All browsers share one address's limits (for example, 5 registrations per hour), and the sessions list shows the proxy's IP. Deployment needs trusted `X-Forwarded-For` handling.
-- **No real email provider yet.** Emails, links included, go to the worker's log, and the console sender refuses to run in production.
-- **Expired sessions, used links and old rate-limit windows stay in the database** until `python -m app.cli prune-auth` runs. They're ignored once expired. The Increment 7 scheduler can run it daily.
-- **`npm audit` reports advisories in dev tooling only** (minimatch and cross-spawn under ESLint). Production dependencies have none. Update ESLint when fixed releases come out.
-- **The old copy of the repo inside OneDrive** (`C:\Users\tamon\OneDrive\code\pricepredict\CareerPilot-AI\CareerPilot-AI`) is now out of date and can be deleted. Work happens in `C:\Users\tamon\projects\CareerPilot-AI`.
-- From Increment 0, still open: the worker's timeout only interrupts code that awaits (Increment 2 must parse PDFs in a separate process; see ADR 0001); CI runs twice for pull requests; Increment 7's morning digest needs an always-on host.
+- **Real extraction needs `ANTHROPIC_API_KEY`.** It costs roughly $0.05–0.15 per CV with `claude-opus-5-5`. The prompt and the quote check haven't yet met a real CV.
+- **pypdf may jumble two-column PDF layouts.** The quote check stops that from producing invented facts, but fewer facts may be found. Try pdfplumber only if a real CV shows the problem.
+- **Re-running extraction replaces that CV's unreviewed facts**, including edits made to them without confirming. The UI warns before re-running.
+- **The parser's memory limit applies only on Linux.** Native Windows development has the timeout only.
+- **The registration rate limit (5 per hour per IP) is shared by every browser behind the Compose proxy**, which also affects local Playwright runs. From Increment 1, still open: trusted `X-Forwarded-For` handling is needed before deployment.
+- **No real email provider yet.** Emails go to the worker's log.
+- From earlier increments, still open: expired sessions and used links stay until `prune-auth` runs; `npm audit` advisories are in dev tooling only; CI runs twice for pull requests; the Increment 7 digest needs an always-on host.
 
 ## Next step
 
-Add Google credentials to `.env` and try a real Google sign-in. Then plan Increment 2 (profile from CV).
+1. Add `ANTHROPIC_API_KEY` to `.env`, run `docker compose up -d`, and import your real CV. Check that the facts and their quotes are right, then record any prompt problems here.
+2. Try a real Google sign-in.
+3. Merge `feat/increment-2`, then plan Increment 3 (Jobs in).

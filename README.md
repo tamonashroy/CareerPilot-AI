@@ -2,7 +2,7 @@
 
 CareerPilot AI will help a job seeker build a verified profile from their CV, find relevant jobs from permitted sources, see how well each one matches, generate tailored documents using only confirmed facts, and track each application.
 
-**Current state:** the foundation (Increment 0) and accounts (Increment 1) exist: sign-up with email confirmation, sign-in with email or Google, password reset, sessions, data export and account deletion. The profile, jobs, matching and documents features aren't built yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+**Current state:** the foundation (Increment 0), accounts (Increment 1) and the profile (Increment 2) exist. You can sign up and sign in with email or Google, upload a CV, have AI draft your profile from it, review each fact against the CV passage it came from, edit everything by hand, and browse your profile's version history. Jobs, matching and documents aren't built yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Quick start
 
@@ -41,6 +41,14 @@ Password-reset links appear in the same log. To clear out expired sessions and u
 ### Google sign-in (optional)
 
 Create an OAuth client of type "Web application" in Google Cloud Console, with the authorised redirect URI `http://localhost:5173/api/v1/auth/google/callback`. Put its ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then run `docker compose up -d`. A **Continue with Google** button appears on the sign-in page.
+
+### Import your CV (needs an Anthropic API key)
+
+AI extraction uses Claude. Create a key at https://console.anthropic.com/settings/keys, put it in `.env` as `ANTHROPIC_API_KEY`, and run `docker compose up -d`. Each CV costs roughly $0.05–0.15 with the default model (`ANTHROPIC_MODEL=claude-opus-5-5`). Every call's model, tokens and cost are recorded in the `ai_calls` table.
+
+Then open **Profile → Import a CV**, upload a PDF or .docx (up to 10 MB), and wait for **Done**. On **Review**, check each fact against its passage from the CV, then confirm, edit or discard it. Nothing joins your profile until you confirm it. Without a key, uploads still work but the extraction fails with a clear message, and you can add everything by hand on the Profile page.
+
+Uploaded originals and their extracted text live in the `cv-storage` Docker volume. `docker compose down -v` deletes them along with the database.
 
 ### Try the job queue
 
