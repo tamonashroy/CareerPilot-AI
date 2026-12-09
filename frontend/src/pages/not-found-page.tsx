@@ -8,7 +8,7 @@ export function NotFoundPage() {
       <h1 className="text-2xl font-semibold">Page not found</h1>
       <p className="text-muted-foreground">That page doesn't exist.</p>
       <Button asChild variant="outline">
-        <Link to="/">Back to system status</Link>
+        <Link to="/">Back to the start</Link>
       </Button>
     </div>
   );
