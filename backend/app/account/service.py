@@ -9,8 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.models import OAuthIdentity, User, UserSession
 from app.db.owned import delete_owned, select_owned
 from app.features.service import features_for
+from app.profile import service as profile_service
 
-EXPORT_FORMAT_VERSION = 1
+EXPORT_FORMAT_VERSION = 2
 
 
 async def list_sessions(db: AsyncSession, owner_id: uuid.UUID) -> list[UserSession]:
@@ -59,4 +60,5 @@ async def export_bundle(db: AsyncSession, user: User) -> dict[str, Any]:
             for s in sessions
         ],
         "features": await features_for(db, user.id),
+        "profile": await profile_service.export_profile(db, user.id),
     }

@@ -26,3 +26,6 @@ playwright-report/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Uploaded CVs when running the backend natively
+backend/storage/

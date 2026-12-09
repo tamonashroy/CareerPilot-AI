@@ -44,8 +44,9 @@ async def test_export_has_no_secrets(accounts: Accounts) -> None:
     assert response.status_code == 200
     assert "attachment" in response.headers["content-disposition"]
     bundle = response.json()
-    assert bundle["format_version"] == 1
-    assert bundle["features"] == {"data_export": True}
+    assert bundle["format_version"] == 2
+    assert bundle["features"] == {"cv_import": True, "data_export": True}
+    assert bundle["profile"] == {"cv_documents": [], "facts": [], "versions": []}
     text = json.dumps(bundle)
     for secret in ("argon2", "token", "hash", client.cookies.get("cp_session") or "-"):
         assert secret not in text

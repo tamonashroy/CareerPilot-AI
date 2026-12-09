@@ -8,6 +8,9 @@ x-backend: &backend
     APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
     GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    STORAGE_DIR: /data/storage
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
 
 services:
   db:
@@ -39,6 +42,8 @@ services:
     environment:
       <<: *backend-env
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+    volumes:
+      - cv-storage:/data/storage
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -62,6 +67,8 @@ services:
       WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-1}
       WORKER_LEASE_GRACE_SECONDS: ${WORKER_LEASE_GRACE_SECONDS:-30}
       WORKER_RECLAIM_INTERVAL_SECONDS: ${WORKER_RECLAIM_INTERVAL_SECONDS:-30}
+    volumes:
+      - cv-storage:/data/storage
     stop_grace_period: 30s
     depends_on:
       migrate:
@@ -79,3 +86,5 @@ services:
 
 volumes:
   db-data:
+  # Uploaded CVs and their extracted text, shared by the API and the worker.
+  cv-storage:

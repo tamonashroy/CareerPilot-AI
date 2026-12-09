@@ -15,7 +15,9 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
 
-RUN useradd --system --no-create-home appuser
+RUN useradd --system --no-create-home appuser \
+    && mkdir -p /data/storage \
+    && chown appuser /data/storage
 USER appuser
 
 EXPOSE 8000

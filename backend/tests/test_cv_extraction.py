@@ -1,0 +1,305 @@
+"""Upload → worker → extracted facts, and the guarantees around failure."""
+
+import json
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select, update
+
+from app.ai.mock_provider import MockProvider
+from app.ai.models import AICall
+from app.ai.provider import LLMError
+from app.core.config import get_settings
+from app.db.session import SessionFactory
+from app.profile.extraction import comparable
+from app.profile.models import ExtractionRun
+from app.queue.models import BackgroundJob, JobStatus
+from tests.cv_files import make_docx, make_encrypted_pdf, make_pdf
+from tests.profile_support import extraction, facts, upload
+from tests.support import Accounts, drain_jobs
+
+pytestmark = pytest.mark.db
+
+
+async def test_upload_extracts_facts_for_review(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(extraction())
+
+    response = await upload(client)
+    assert response.status_code == 202, response.text
+    document = response.json()
+    assert document["file_type"] == "pdf"
+    assert document["latest_run"]["status"] == "queued"
+
+    await drain_jobs(session_factory)
+
+    document = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()
+    run = document["latest_run"]
+    assert run["status"] == "succeeded"
+    assert (run["facts_created"], run["facts_dropped"]) == (4, 0)
+    assert document["char_count"] > 0
+
+    extracted = await facts(client, status="extracted")
+    assert [f["section"] for f in extracted] == ["experience", "skill", "skill", "education"]
+    assert all(f["source"] == "cv" and f["source_text"] for f in extracted)
+    assert all(f["cv_document_id"] == document["id"] for f in extracted)
+    # Nothing is confirmed, and no profile version exists, without the user's action.
+    profile = (await client.get("/api/v1/profile")).json()
+    assert profile["facts"] == [] and profile["version"] is None
+    assert profile["pending_review"] == 4
+
+    # The CV text went to the AI inside the data block, not in the instructions.
+    request = mock_ai.requests[0]
+    assert "Analytical Engines" not in request.system
+    assert "<cv_document>" in request.messages[0].content
+    assert "Analytical Engines" in request.messages[0].content
+
+
+async def test_docx_upload_is_extracted(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(extraction())
+    response = await upload(client, make_docx(), "cv.docx")
+    assert response.status_code == 202
+    assert response.json()["file_type"] == "docx"
+    await drain_jobs(session_factory)
+    assert len(await facts(client, status="extracted")) == 4
+
+
+async def test_facts_without_a_real_source_passage_are_dropped(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    invented = {
+        "name": "Kubernetes",
+        "proficiency": "expert",
+        "last_used": None,
+        "source_text": "Expert in Kubernetes",
+    }
+    mock_ai.script(extraction(skills=[invented, {"name": "Python", "source_text": "Python"}]))
+    document = (await upload(client)).json()
+    await drain_jobs(session_factory)
+
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert run["facts_dropped"] == 1
+    names = [f["data"].get("name") for f in await facts(client, section="skill")]
+    assert names == ["Python"]
+
+
+async def test_invalid_ai_output_twice_fails_cleanly_and_keeps_the_profile(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    # A confirmed profile exists already.
+    created = await client.post(
+        "/api/v1/profile/facts",
+        json={"section": "skill", "data": {"name": "Rust", "proficiency": "advanced"}},
+    )
+    assert created.status_code == 201
+    before = (await client.get("/api/v1/profile")).json()
+    versions_before = (await client.get("/api/v1/profile/versions")).json()
+
+    mock_ai.script("{broken", json.dumps({"experience": "not a list"}))
+    document = (await upload(client)).json()
+    await drain_jobs(session_factory)
+
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert run["status"] == "failed"
+    assert run["error_code"] == "ai_output_invalid"
+    assert (await client.get("/api/v1/profile")).json() == before
+    assert (await client.get("/api/v1/profile/versions")).json() == versions_before
+    assert await facts(client, status="extracted") == []
+    async with session_factory() as db:
+        job = await db.scalar(select(BackgroundJob).where(BackgroundJob.type == "cv.extract"))
+        statuses = (await db.execute(select(AICall.status))).scalars().all()
+    assert job is not None and job.status == JobStatus.FAILED
+    assert sorted(statuses) == ["invalid_output", "invalid_output"]
+
+
+async def test_password_protected_pdf_fails_with_a_clear_message(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    document = (await upload(client, make_encrypted_pdf())).json()
+    await drain_jobs(session_factory)
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert run["status"] == "failed"
+    assert run["error_code"] == "password_protected"
+    assert "password" in run["error_message"]
+    assert mock_ai.requests == []  # the AI was never called
+
+
+async def test_rerun_replaces_only_unreviewed_facts_from_that_cv(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(extraction())
+    document = (await upload(client)).json()
+    await drain_jobs(session_factory)
+
+    first = await facts(client, status="extracted")
+    experience = next(f for f in first if f["section"] == "experience")
+    confirm = await client.post(f"/api/v1/profile/facts/{experience['id']}/confirm")
+    assert confirm.status_code == 200
+
+    mock_ai.script(extraction(skills=[], education=[]))
+    response = await client.post(f"/api/v1/profile/cv/{document['id']}/extract")
+    assert response.status_code == 202
+    await drain_jobs(session_factory)
+
+    # The confirmed fact is untouched; the old unreviewed ones were replaced by the new result.
+    assert [f["id"] for f in await facts(client, status="confirmed")] == [experience["id"]]
+    remaining = await facts(client, status="extracted")
+    assert [f["section"] for f in remaining] == ["experience"]
+    assert remaining[0]["id"] not in {f["id"] for f in first}
+
+
+async def test_rerun_while_one_is_pending_is_refused(
+    accounts: Accounts, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    document = (await upload(client)).json()
+    response = await client.post(f"/api/v1/profile/cv/{document['id']}/extract")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "extraction_in_progress"
+
+
+async def test_the_job_is_idempotent(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(extraction())
+    await upload(client)
+    await drain_jobs(session_factory)
+    count = len(await facts(client))
+
+    # Run the same job again, as if the worker crashed after finishing.
+    async with session_factory.begin() as db:
+        await db.execute(
+            update(BackgroundJob)
+            .where(BackgroundJob.type == "cv.extract")
+            .values(status=JobStatus.QUEUED.value, attempts=0)
+        )
+    assert await drain_jobs(session_factory) == 1
+    assert len(await facts(client)) == count
+    assert len(mock_ai.requests) == 1  # finished runs aren't sent to the AI again
+
+
+async def test_transient_ai_errors_are_retried_by_the_queue(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(LLMError("ai_unreachable", "down", transient=True), extraction())
+    document = (await upload(client)).json()
+    await drain_jobs(session_factory)
+
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert run["status"] == "running"  # waiting for the retry
+    async with session_factory.begin() as db:
+        await db.execute(update(BackgroundJob).values(run_at=BackgroundJob.created_at))
+    await drain_jobs(session_factory)
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert run["status"] == "succeeded"
+
+
+async def test_a_run_whose_job_died_shows_as_failed(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    document = (await upload(client)).json()
+    async with session_factory.begin() as db:
+        await db.execute(update(BackgroundJob).values(status=JobStatus.DEAD.value))
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert (run["status"], run["error_code"]) == ("failed", "extraction_failed")
+    # A new run can start.
+    assert (await client.post(f"/api/v1/profile/cv/{document['id']}/extract")).status_code == 202
+
+
+async def test_missing_api_key_fails_with_a_clear_message(
+    accounts: Accounts,
+    session_factory: SessionFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ai import service as ai_service
+
+    def not_configured() -> None:
+        raise ai_service.AINotConfiguredError("no key")
+
+    monkeypatch.setattr(ai_service, "get_provider", not_configured)
+    client = await accounts.signed_in("ada@example.com")
+    document = (await upload(client)).json()
+    await drain_jobs(session_factory)
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert (run["status"], run["error_code"]) == ("failed", "ai_not_configured")
+
+
+async def test_uploading_the_same_file_twice_returns_the_first(
+    accounts: Accounts, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    first = await upload(client)
+    second = await upload(client, filename="renamed.pdf")
+    assert (first.status_code, second.status_code) == (202, 200)
+    assert first.json()["id"] == second.json()["id"]
+    assert (await client.get("/api/v1/profile/cv")).json()["total"] == 1
+
+
+async def test_oversized_and_wrong_files_are_rejected(
+    accounts: Accounts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    monkeypatch.setattr(get_settings(), "cv_max_bytes", 1000)
+    response = await upload(client, make_pdf() + b"\n" + b"%" * 2000)
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "file_too_large"
+
+    response = await upload(client, b"plain text, not a CV file", "cv.pdf")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "file_type_unsupported"
+    assert (await client.get("/api/v1/profile/cv")).json()["total"] == 0
+
+
+async def test_original_is_kept_untouched_and_downloadable(
+    accounts: Accounts, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    data = make_pdf()
+    document = (await upload(client, data, "Ada CV.pdf")).json()
+    response = await client.get(f"/api/v1/profile/cv/{document['id']}/file")
+    assert response.status_code == 200
+    assert response.content == data
+    assert response.headers["content-type"] == "application/pdf"
+    assert "Ada%20CV.pdf" in response.headers["content-disposition"]
+
+
+async def test_deleting_a_cv_removes_files_and_unreviewed_facts_only(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(extraction())
+    document = (await upload(client)).json()
+    await drain_jobs(session_factory)
+    kept = (await facts(client, status="extracted"))[0]
+    await client.post(f"/api/v1/profile/facts/{kept['id']}/confirm")
+
+    async with session_factory() as db:
+        run = await db.scalar(select(ExtractionRun))
+    assert run is not None
+    storage_root = Path(get_settings().storage_dir)
+    owner_folder = storage_root / str(run.owner_id)
+    assert len(list(owner_folder.iterdir())) == 2  # the original and its text
+
+    assert (await client.delete(f"/api/v1/profile/cv/{document['id']}")).status_code == 204
+    assert list(owner_folder.iterdir()) == []
+    remaining = await facts(client)
+    assert [f["id"] for f in remaining] == [kept["id"]]
+    assert remaining[0]["cv_document_id"] is None
+
+
+def test_source_passages_match_despite_pdf_formatting() -> None:
+    en_dash, left, right, bullet = chr(0x2013), chr(0x201C), chr(0x201D), chr(0x2022)
+    cv = f"Built  batch\npipelines {en_dash} in {left}Python{right} {bullet} fast"
+    assert comparable('built batch pipelines - in "Python" fast') in comparable(cv)
