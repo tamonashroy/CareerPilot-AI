@@ -5,8 +5,8 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import get_settings
+from app.db import models  # noqa: F401  # registers every table on Base.metadata
 from app.db.base import Base
-from app.queue import models  # noqa: F401  # registers the table on Base.metadata
 
 target_metadata = Base.metadata
 
