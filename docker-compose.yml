@@ -4,6 +4,10 @@ x-backend: &backend
     APP_ENV: ${APP_ENV:-development}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-careerpilot}:${POSTGRES_PASSWORD:-careerpilot}@db:5432/${POSTGRES_DB:-careerpilot}
+    SECRET_KEY: ${SECRET_KEY:-dev-only-insecure-secret-key-change-me-0000}
+    APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
+    GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
 
 services:
   db:

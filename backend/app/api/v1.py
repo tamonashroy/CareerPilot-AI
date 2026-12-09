@@ -1,3 +1,12 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-router = APIRouter(prefix="/api/v1")
+from app.account import api as account
+from app.admin import api as admin
+from app.auth import api as auth
+from app.auth.csrf import verify_csrf
+
+# Every unsafe request under /api/v1 needs a valid CSRF token.
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(verify_csrf)])
+router.include_router(auth.router)
+router.include_router(account.router)
+router.include_router(admin.router)
