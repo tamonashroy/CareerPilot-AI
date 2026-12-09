@@ -1,6 +1,6 @@
 # Development status
 
-**Current increment:** 1 (Accounts and isolation) is implemented on the branch `feat/increment-1`, waiting for review and merge. Increment 0 (Foundation) is merged.
+**Current increment:** 1 (Accounts and isolation) is complete and merged (PR #4), apart from a real Google sign-in, which needs credentials. Increment 0 (Foundation) is merged.
 **Last updated:** 2026-12-09
 
 ## Roadmap "done when" for Increment 1
@@ -75,4 +75,4 @@ No features are mocked. Development emails go to the worker's log, by design.
 
 ## Next step
 
-Review and merge the Increment 1 pull request. Then add Google credentials to `.env` and try a real Google sign-in. After that, plan Increment 2 (profile from CV).
+Add Google credentials to `.env` and try a real Google sign-in. Then plan Increment 2 (profile from CV).
