@@ -60,7 +60,7 @@ export function LoginPage() {
     onSuccess: (me) => {
       queryClient.setQueryData(SESSION_QUERY_KEY, me);
       const from = (location.state as { from?: string } | null)?.from;
-      void navigate(from && from.startsWith("/") ? from : "/account", { replace: true });
+      void navigate(from && from.startsWith("/") ? from : "/profile", { replace: true });
     },
   });
 

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
-import { Link, Outlet, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useNavigate } from "react-router";
 
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,16 @@ function AccountMenu() {
   if (!session.data) return null;
   return (
     <div className="flex items-center gap-2">
+      <nav aria-label="Main" className="flex items-center gap-1">
+        <NavLink
+          to="/profile"
+          className={({ isActive }) =>
+            `rounded-md px-2 py-1 text-sm hover:text-foreground ${isActive ? "font-medium text-foreground" : "text-muted-foreground"}`
+          }
+        >
+          Profile
+        </NavLink>
+      </nav>
       <Link
         to="/account"
         className="hidden max-w-48 truncate text-sm text-muted-foreground hover:text-foreground sm:block"
