@@ -11,13 +11,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 class AppError(Exception):
     def __init__(
-        self, status_code: int, code: str, message: str, details: dict[str, Any] | None = None
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        details: dict[str, Any] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.details = details
+        self.headers = headers
 
 
 def error_body(code: str, message: str, details: Any = None) -> dict[str, Any]:
@@ -33,7 +40,9 @@ def _status_code_name(status_code: int) -> str:
 
 async def _app_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)  # noqa: S101
-    return JSONResponse(error_body(exc.code, exc.message, exc.details), exc.status_code)
+    return JSONResponse(
+        error_body(exc.code, exc.message, exc.details), exc.status_code, headers=exc.headers
+    )
 
 
 async def _http_error(_: Request, exc: Exception) -> JSONResponse:

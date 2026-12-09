@@ -18,6 +18,8 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
+test-results/
+playwright-report/
 
 # Editors and OS
 .vscode/

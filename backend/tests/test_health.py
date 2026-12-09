@@ -51,4 +51,4 @@ async def test_ready_503_when_migrations_are_behind(session_factory: SessionFact
 
 
 async def test_expected_revision_is_the_latest_migration() -> None:
-    assert get_expected_revision() == "0002"
+    assert get_expected_revision() == "0003"

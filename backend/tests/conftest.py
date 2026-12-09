@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
@@ -22,9 +23,14 @@ TEST_DATABASE_URL = os.environ.get(
 )
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["APP_ENV"] = "test"
+os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-0123456789"
+os.environ["APP_BASE_URL"] = "http://app.test"
+os.environ.setdefault("GOOGLE_CLIENT_ID", "")
 
 from app.db.session import SessionFactory  # noqa: E402
+from app.email import sender as email_sender  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.support import Accounts, Outbox  # noqa: E402
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,7 +77,9 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
 async def session_factory(db_engine: AsyncEngine) -> SessionFactory:
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     async with factory.begin() as session:
-        await session.execute(text("TRUNCATE background_jobs"))
+        await session.execute(
+            text("TRUNCATE background_jobs, rate_limit_buckets, users RESTART IDENTITY CASCADE")
+        )
     return factory
 
 
@@ -80,3 +88,24 @@ async def client() -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=create_app())
     async with AsyncClient(transport=transport, base_url="http://test") as test_client:
         yield test_client
+
+
+@pytest.fixture
+def outbox(monkeypatch: pytest.MonkeyPatch) -> Outbox:
+    box = Outbox()
+    monkeypatch.setattr(email_sender, "_sender", box)
+    return box
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    return create_app()
+
+
+@pytest.fixture
+async def accounts(
+    app: FastAPI, session_factory: SessionFactory, outbox: Outbox
+) -> AsyncIterator[Accounts]:
+    created = Accounts(app, session_factory, outbox)
+    yield created
+    await created.close()

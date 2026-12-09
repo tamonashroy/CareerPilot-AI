@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { ApiError, apiGet } from "@/lib/api";
-import { jsonResponse } from "@/test/render";
+import { ApiError, apiDelete, apiGet, apiPost } from "@/lib/api";
+import { apiErrorResponse, jsonResponse, mockApi } from "@/test/render";
 
 const schema = z.object({ value: z.number() });
 
@@ -61,5 +61,53 @@ describe("apiGet", () => {
     mockFetch(jsonResponse({ value: "not a number" }));
     const error = await catchApiError(apiGet("/x", schema));
     expect(error.code).toBe("invalid_response");
+  });
+});
+
+describe("writes and CSRF", () => {
+  it("fetches a CSRF token first, then echoes it in a header", async () => {
+    const fetchMock = mockApi({
+      "POST /x": () => jsonResponse({ value: 2 }),
+    });
+    await expect(apiPost("/x", schema, { a: 1 })).resolves.toEqual({ value: 2 });
+
+    expect(fetchMock.mock.calls.map(([path, init]) => `${init?.method} ${path}`)).toEqual([
+      "GET /api/v1/auth/csrf",
+      "POST /x",
+    ]);
+    const init = fetchMock.mock.calls[1]![1]!;
+    expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-from-server");
+    expect(init.body).toBe(JSON.stringify({ a: 1 }));
+    expect(init.credentials).toBe("same-origin");
+  });
+
+  it("refreshes a stale token once and retries", async () => {
+    document.cookie = "cp_csrf=stale";
+    let attempts = 0;
+    const fetchMock = mockApi({
+      "POST /x": (_body, init) => {
+        attempts += 1;
+        const token = (init.headers as Record<string, string>)["X-CSRF-Token"];
+        return token === "csrf-from-server"
+          ? jsonResponse({ value: 3 })
+          : apiErrorResponse(403, "csrf_failed");
+      },
+    });
+    await expect(apiPost("/x", schema)).resolves.toEqual({ value: 3 });
+    expect(attempts).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("doesn't retry other 403s", async () => {
+    document.cookie = "cp_csrf=fine";
+    mockApi({ "POST /x": () => apiErrorResponse(403, "forbidden") });
+    const error = await catchApiError(apiPost("/x", schema));
+    expect(error.code).toBe("forbidden");
+  });
+
+  it("returns nothing for a 204", async () => {
+    document.cookie = "cp_csrf=fine";
+    mockApi({ "DELETE /x": () => new Response(null, { status: 204 }) });
+    await expect(apiDelete("/x")).resolves.toBeUndefined();
   });
 });

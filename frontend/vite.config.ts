@@ -21,6 +21,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Playwright's end-to-end tests in e2e/ run separately, against the real stack.
+    include: ["src/**/*.test.{ts,tsx}"],
     globals: true,
     setupFiles: "./src/test/setup.ts",
     css: false,

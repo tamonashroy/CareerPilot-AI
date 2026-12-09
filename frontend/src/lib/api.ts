@@ -31,6 +31,12 @@ export class ApiError extends Error {
   }
 }
 
+export const CSRF_COOKIE = "cp_csrf";
+export const CSRF_HEADER = "X-CSRF-Token";
+const CSRF_PATH = "/api/v1/auth/csrf";
+
+type Method = "GET" | "POST" | "DELETE";
+
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
@@ -39,36 +45,79 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-export async function apiGet<T>(path: string, schema: z.ZodType<T>): Promise<T> {
-  let response: Response;
+function readCookie(name: string): string | null {
+  for (const part of document.cookie.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+async function send(method: Method, path: string, body?: unknown): Promise<Response> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET") {
+    const token = readCookie(CSRF_COOKIE);
+    if (token) headers[CSRF_HEADER] = token;
+  }
   try {
-    response = await fetch(path, {
+    return await fetch(path, {
+      method,
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "network_error", "Could not reach the server.");
   }
+}
 
+async function toError(response: Response): Promise<ApiError> {
   const requestId = response.headers.get("X-Request-ID");
-  const body = await readJson(response);
+  const parsed = errorEnvelopeSchema.safeParse(await readJson(response));
+  if (parsed.success) {
+    const { code, message, details } = parsed.data.error;
+    return new ApiError(response.status, code, message, details ?? null, requestId);
+  }
+  return new ApiError(
+    response.status,
+    "unexpected_error",
+    "The server returned an unexpected error.",
+    null,
+    requestId,
+  );
+}
 
-  if (!response.ok) {
-    const parsed = errorEnvelopeSchema.safeParse(body);
-    if (parsed.success) {
-      const { code, message, details } = parsed.data.error;
-      throw new ApiError(response.status, code, message, details ?? null, requestId);
+/** Makes sure this browser has a CSRF cookie, which every change to data must echo. */
+export async function ensureCsrfToken(force = false): Promise<void> {
+  if (!force && readCookie(CSRF_COOKIE)) return;
+  const response = await send("GET", CSRF_PATH);
+  if (!response.ok) throw await toError(response);
+}
+
+async function request<T>(
+  method: Method,
+  path: string,
+  schema: z.ZodType<T> | null,
+  body?: unknown,
+): Promise<T> {
+  if (method !== "GET") await ensureCsrfToken();
+  let response = await send(method, path, body);
+
+  // A token from before a sign-in or sign-out no longer matches: get a fresh one and retry once.
+  if (method !== "GET" && response.status === 403) {
+    const error = await toError(response.clone());
+    if (error.code === "csrf_failed") {
+      await ensureCsrfToken(true);
+      response = await send(method, path, body);
     }
-    throw new ApiError(
-      response.status,
-      "unexpected_error",
-      "The server returned an unexpected error.",
-      null,
-      requestId,
-    );
   }
 
-  const parsed = schema.safeParse(body);
+  if (!response.ok) throw await toError(response);
+  if (schema === null) return undefined as T;
+
+  const requestId = response.headers.get("X-Request-ID");
+  const parsed = schema.safeParse(await readJson(response));
   if (!parsed.success) {
     throw new ApiError(
       response.status,
@@ -79,6 +128,28 @@ export async function apiGet<T>(path: string, schema: z.ZodType<T>): Promise<T> 
     );
   }
   return parsed.data;
+}
+
+export const apiGet = <T>(path: string, schema: z.ZodType<T>) => request("GET", path, schema);
+
+export const apiPost = <T>(path: string, schema: z.ZodType<T> | null, body?: unknown) =>
+  request("POST", path, schema, body);
+
+export const apiDelete = (path: string, body?: unknown) =>
+  request<void>("DELETE", path, null, body);
+
+/** Downloads a GET response as a file, using the filename the server suggests. */
+export async function apiDownload(path: string, fallbackName: string): Promise<void> {
+  const response = await send("GET", path);
+  if (!response.ok) throw await toError(response);
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 const healthSchema = z.object({ status: z.literal("ok") });

@@ -13,10 +13,7 @@ describe("routing", () => {
   it("shows the 404 page for an unknown path and links home", () => {
     renderRoute("/no-such-page");
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to system status" })).toHaveAttribute(
-      "href",
-      "/",
-    );
+    expect(screen.getByRole("link", { name: "Back to the start" })).toHaveAttribute("href", "/");
   });
 });
 

@@ -2,7 +2,7 @@
 
 CareerPilot AI will help a job seeker build a verified profile from their CV, find relevant jobs from permitted sources, see how well each one matches, generate tailored documents using only confirmed facts, and track each application.
 
-**Current state:** only the foundation exists (Increment 0): the API, worker, job queue and an app shell with a system status page. None of the product features above are built yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+**Current state:** the foundation (Increment 0) and accounts (Increment 1) exist: sign-up with email confirmation, sign-in with email or Google, password reset, sessions, data export and account deletion. The profile, jobs, matching and documents features aren't built yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Quick start
 
@@ -20,7 +20,31 @@ No `.env` file is needed for local use. To override a setting, copy `.env.exampl
 | API docs | http://localhost:8000/docs |
 | Liveness / readiness | http://localhost:8000/health, http://localhost:8000/ready |
 
-Try the job queue from a second terminal:
+### Create your account
+
+1. Open http://localhost:5173 and choose **Create an account**.
+2. There's no real email provider yet, so the confirmation email goes to the worker's log. Find the link with:
+
+   ```sh
+   docker compose logs worker | grep verify-email
+   ```
+
+3. Open the link, then sign in.
+4. To make your account an admin:
+
+   ```sh
+   docker compose exec api python -m app.cli make-admin --email you@example.com
+   ```
+
+Password-reset links appear in the same log. To clear out expired sessions and used links, run `docker compose exec api python -m app.cli prune-auth`.
+
+### Google sign-in (optional)
+
+Create an OAuth client of type "Web application" in Google Cloud Console, with the authorised redirect URI `http://localhost:5173/api/v1/auth/google/callback`. Put its ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then run `docker compose up -d`. A **Continue with Google** button appears on the sign-in page.
+
+### Try the job queue
+
+From a second terminal:
 
 ```sh
 docker compose exec api python -m app.cli enqueue-sample --message "hello"
@@ -79,6 +103,15 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+**End-to-end** (from `frontend/`, with the stack running through `docker compose up -d --build`):
+
+```sh
+npx playwright install chromium   # once
+npm run test:e2e
+```
+
+Registration is limited to 5 per hour per IP address, and in Compose every browser shares the proxy's address. If repeated local runs hit the limit, clear it with `docker compose exec db psql -U careerpilot -c "TRUNCATE rate_limit_buckets"`.
 
 ## Documentation
 
