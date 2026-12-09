@@ -34,10 +34,22 @@ class Settings(BaseSettings):
     worker_lease_grace_seconds: int = Field(default=30, ge=0)
     worker_reclaim_interval_seconds: float = Field(default=30.0, gt=0)
 
+    # Uploaded CVs and their extracted text. Shared by the API and the worker.
+    storage_dir: str = "./storage"
+    cv_max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    cv_parse_timeout_seconds: float = Field(default=60.0, gt=0)
+
+    # `mock` is only for tests, so development never shows invented data.
+    llm_provider: Literal["anthropic", "mock"] = "anthropic"
+    anthropic_api_key: SecretStr = SecretStr("")
+    anthropic_model: str = "claude-opus-5-5"
+
     @model_validator(mode="after")
     def _check_production(self) -> Self:
         if self.app_env == "production" and self.secret_key.get_secret_value() == DEV_SECRET_KEY:
             raise ValueError("SECRET_KEY must be changed from the development value in production")
+        if self.llm_provider == "mock" and self.app_env != "test":
+            raise ValueError("LLM_PROVIDER=mock is only allowed when APP_ENV=test")
         return self
 
     @property
@@ -63,6 +75,10 @@ class Settings(BaseSettings):
     @property
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret.get_secret_value())
+
+    @property
+    def ai_configured(self) -> bool:
+        return self.llm_provider == "mock" or bool(self.anthropic_api_key.get_secret_value())
 
     @property
     def google_redirect_uri(self) -> str:
