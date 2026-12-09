@@ -12,7 +12,23 @@ async def _table_names(engine: AsyncEngine) -> list[str]:
         return await connection.run_sync(lambda c: inspect(c).get_table_names())
 
 
+ACCOUNT_TABLES = {
+    "users",
+    "user_sessions",
+    "auth_tokens",
+    "oauth_identities",
+    "features",
+    "user_features",
+    "rate_limit_buckets",
+}
+
+
 async def test_upgrade_downgrade_upgrade(db_engine: AsyncEngine) -> None:
+    assert "background_jobs" in await _table_names(db_engine)
+    assert set(await _table_names(db_engine)) >= ACCOUNT_TABLES
+
+    await run_alembic("downgrade", "0002")
+    assert ACCOUNT_TABLES.isdisjoint(await _table_names(db_engine))
     assert "background_jobs" in await _table_names(db_engine)
 
     await run_alembic("downgrade", "0001")
@@ -21,6 +37,13 @@ async def test_upgrade_downgrade_upgrade(db_engine: AsyncEngine) -> None:
     await run_alembic("downgrade", "base")
     await run_alembic("upgrade", "head")
     assert "background_jobs" in await _table_names(db_engine)
+    assert set(await _table_names(db_engine)) >= ACCOUNT_TABLES
+
+
+async def test_features_are_seeded(db_engine: AsyncEngine) -> None:
+    async with db_engine.connect() as connection:
+        rows = (await connection.execute(text("SELECT key, default_enabled FROM features"))).all()
+    assert [tuple(r) for r in rows] == [("data_export", True)]
 
 
 async def test_pgvector_is_available(db_engine: AsyncEngine) -> None:
