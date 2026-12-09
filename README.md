@@ -35,7 +35,7 @@ The containers don't mount your source code, so run `docker compose up --build` 
 
 ## Developing without containers
 
-You need [uv](https://docs.astral.sh/uv/) and Node 26. PostgreSQL can still run in Compose with `docker compose up -d db`.
+You need [uv](https://docs.astral.sh/uv/) and Node 26. PostgreSQL can still run in Compose with `docker compose up -d db`. It's published on `localhost:5433`, not the usual 5432, so it doesn't clash with a PostgreSQL already installed on your machine.
 
 If the repo is inside a synced folder such as OneDrive, set `UV_PROJECT_ENVIRONMENT` to a path outside it first, so the virtual environment doesn't sync.
 
