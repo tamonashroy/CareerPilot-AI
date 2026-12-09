@@ -31,6 +31,8 @@ test("register, confirm the email, sign in and sign out", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Create an account" }).click();
+  // Wait for the new page: until it renders, the sign-in page's own Email field is still there.
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
 
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
@@ -43,6 +45,7 @@ test("register, confirm the email, sign in and sign out", async ({ page }) => {
   // The token is removed from the address bar once read.
   await expect(page).toHaveURL(/\/verify-email$/);
   await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
 
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
