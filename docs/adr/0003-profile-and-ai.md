@@ -1,6 +1,6 @@
 # ADR 0003: Profile facts, CV parsing and the AI layer
 
-**Status:** Accepted, 2026-12-10. ADR 0004 makes Groq the default provider.
+**Status:** Accepted, 2026-12-10. ADRs 0004 and 0005 add Groq and Ollama; Ollama is the default provider.
 
 ## Context
 

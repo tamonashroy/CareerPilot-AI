@@ -16,6 +16,7 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 class AnthropicProvider:
     name = "anthropic"
+    compact_prompts = False
     max_part_chars = 100_000  # every CV the parser accepts
 
     def __init__(self, api_key: str, model: str) -> None:
@@ -32,7 +33,10 @@ class AnthropicProvider:
         ]
         output_config: BetaOutputConfigParam = {
             "effort": "medium",
-            "format": {"type": "json_schema", "schema": request.json_schema},
+            "format": {
+                "type": "json_schema",
+                "schema": anthropic.transform_schema(request.json_schema),
+            },
         }
         try:
             response = await self._client.beta.messages.create(

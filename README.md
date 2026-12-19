@@ -42,15 +42,21 @@ Password-reset links appear in the same log. To clear out expired sessions and u
 
 Create an OAuth client of type "Web application" in Google Cloud Console, with the authorised redirect URI `http://localhost:5173/api/v1/auth/google/callback`. Put its ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then run `docker compose up -d`. A **Continue with Google** button appears on the sign-in page.
 
-### Import your CV (needs a free Groq API key)
+### Import your CV
 
-AI extraction uses GPT-OSS 120B on Groq, which has a free plan. Create a key at https://console.groq.com/keys, put it in `.env` as `GROQ_API_KEY`, and run `docker compose up -d`. On the free plan a long CV is read in parts and can take a few minutes. If your account has a higher limit, set `GROQ_TOKENS_PER_MINUTE` to match.
+`LLM_PROVIDER` in `.env` chooses the AI that reads CVs. Change it, then run `docker compose up -d --remove-orphans`.
 
-To use Claude instead, set `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` (roughly $0.05–0.15 per CV). A deployment needs the same variables and outbound HTTPS, nothing else.
+| `LLM_PROVIDER` | Runs | Needs | Long CV |
+|---|---|---|---|
+| `ollama` (default) | Qwen 2.5 3B in a container on this machine. Free and private. | About 4 GB of free memory and 7 GB of disk | About 15 minutes on a CPU |
+| `groq` | GPT-OSS 120B, hosted. Better results. Has a free plan. | `GROQ_API_KEY` | 1–2 minutes |
+| `anthropic` | Claude, hosted. Paid. | `ANTHROPIC_API_KEY` | Not measured |
 
- Every call's model, tokens and cost are recorded in the `ai_calls` table.
+`.env` must also contain `COMPOSE_PROFILES=${LLM_PROVIDER}`, as in `.env.example`, or the Ollama containers won't start. The first start downloads the model (about 2 GB): `docker compose logs -f ollama-pull` shows progress. With an NVIDIA GPU, add `-f docker-compose.yml -f docker-compose.gpu.yml` after `docker compose` (untested).
 
-Then open **Profile → Import a CV**, upload a PDF or .docx (up to 10 MB), and wait for **Done**. On **Review**, check each fact against its passage from the CV, then confirm, edit or discard it. Nothing joins your profile until you confirm it. Without a key, uploads still work but the extraction fails with a clear message, and you can add everything by hand on the Profile page.
+Qwen 2.5 3B is licensed for non-commercial use only. See ADR 0005 before selling the product.
+
+Then open **Profile → Import a CV**, upload a PDF or .docx (up to 10 MB), and wait for **Done**. On **Review**, check each fact against its passage from the CV, then confirm, edit or discard it. Nothing joins your profile until you confirm it. Without a working provider, uploads still work but the extraction fails with a clear message, and you can add everything by hand on the Profile page.
 
 Uploaded originals and their extracted text live in the `cv-storage` Docker volume. `docker compose down -v` deletes them along with the database.
 

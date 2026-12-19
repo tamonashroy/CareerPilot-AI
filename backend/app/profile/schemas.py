@@ -15,6 +15,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    WithJsonSchema,
     model_validator,
 )
 
@@ -39,7 +40,8 @@ class FactStatus(StrEnum):
     CONFIRMED = "confirmed"
 
 
-_PARTIAL_DATE = re.compile(r"^\d{4}(-(0[1-9]|1[0-2]))?$")
+# [0-9], not \d: Ollama ignores a pattern that contains \d.
+_PARTIAL_DATE = re.compile(r"^[0-9]{4}(-(0[1-9]|1[0-2]))?$")
 
 
 def _partial_date(value: str) -> str:
@@ -52,7 +54,10 @@ PartialDate = Annotated[
     str,
     StringConstraints(strip_whitespace=True),
     AfterValidator(_partial_date),
-    Field(description="YYYY or YYYY-MM, exactly as precise as the source"),
+    Field(
+        description="YYYY or YYYY-MM, exactly as precise as the source",
+        json_schema_extra={"pattern": _PARTIAL_DATE.pattern},
+    ),
 ]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 LongText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
@@ -162,32 +167,46 @@ __all__ = ["ValidationError", "validate_section_data"]
 SourceText = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=2000),
-    Field(description="A short passage copied word for word from the CV that states this fact"),
+    Field(
+        description="A short passage copied word for word from the CV that states this fact",
+        # Holds models that support it to one line. Not enforced on the reply.
+        json_schema_extra={"pattern": "^[^\\n]{1,200}$"},
+    ),
 ]
 
 
-class ExtractedSummary(SummaryData):
+class _Quoted(_Data):
+    """Listed second in the bases below, which puts `source_text` first in the schema. Finding
+    the passage before filling in the fields helps small models stick to the text."""
+
     source_text: SourceText
 
 
-class ExtractedExperience(ExperienceData):
-    source_text: SourceText
+class ExtractedSummary(SummaryData, _Quoted):
+    pass
+
+
+class ExtractedExperience(ExperienceData, _Quoted):
+    pass
 
 
 class ExtractedSkill(SkillData):
+    # The quote comes last here: quoting a whole list first makes small models name its heading.
+    # The pattern stops models that support it from returning a whole list as one skill.
+    name: Annotated[ShortText, Field(json_schema_extra={"pattern": "^[^\\n,]{1,45}$"})]
     source_text: SourceText
 
 
-class ExtractedProject(ProjectData):
-    source_text: SourceText
+class ExtractedProject(ProjectData, _Quoted):
+    pass
 
 
-class ExtractedEducation(EducationData):
-    source_text: SourceText
+class ExtractedEducation(EducationData, _Quoted):
+    pass
 
 
-class ExtractedCertification(CertificationData):
-    source_text: SourceText
+class ExtractedCertification(CertificationData, _Quoted):
+    pass
 
 
 class CvExtraction(BaseModel):
@@ -215,3 +234,26 @@ class CvExtraction(BaseModel):
             for section, items in groups
             for item in items
         ]
+
+
+def _at_most(count: int) -> Any:
+    """A limit for the model only, not checked on the reply."""
+    return Field(json_schema_extra={"maxItems": count})
+
+
+class CompactCvExtraction(CvExtraction):
+    """For small models, which can repeat one item until the reply is cut off. The limits are well
+    above what one short part of a CV holds."""
+
+    experience: Annotated[list[ExtractedExperience], _at_most(6)]
+    skills: Annotated[list[ExtractedSkill], _at_most(40)]
+    projects: Annotated[list[ExtractedProject], _at_most(6)]
+    education: Annotated[list[ExtractedEducation], _at_most(6)]
+    certifications: Annotated[list[ExtractedCertification], _at_most(12)]
+
+
+class CompactCvExtractionWithoutRoles(CompactCvExtraction):
+    """For a part of a CV that has no date ranges, and so no jobs. Small models otherwise turn the
+    introduction into one."""
+
+    experience: Annotated[list[ExtractedExperience], WithJsonSchema({"const": []})]

@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from app.ai.mock_provider import MockProvider
 from app.ai.models import AICall
 from app.ai.provider import LLMError
+from app.ai.service import load_prompt
 from app.core.config import get_settings
 from app.db.session import SessionFactory
 from app.profile.extraction import comparable, is_quoted, split_text
@@ -376,7 +377,7 @@ async def test_a_cv_needing_too_many_parts_fails_clearly(
 ) -> None:
     client = await accounts.signed_in("ada@example.com")
     mock_ai.script(extraction())
-    mock_ai.max_part_chars = 20
+    mock_ai.max_part_chars = 10
     document = (await upload(client)).json()
     await drain_jobs(session_factory)
     run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
@@ -404,3 +405,80 @@ def test_a_role_heading_is_never_parted_from_its_bullets(dates: str) -> None:
         for part in split_text(role * 6, limit)[:-1]:
             last_lines = [line for line in part.split("\n") if line.strip()][-2:]
             assert all(line.startswith("Did thing") for line in last_lines), (limit, last_lines)
+
+
+async def test_invented_values_beside_a_real_quote_are_removed(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    role = json.loads(extraction())["experience"][0]
+    skill = {"name": "Python", "proficiency": "expert", "last_used": "2019"}
+    mock_ai.script(
+        extraction(
+            experience=[
+                {
+                    **role,
+                    "location": "Paris",
+                    "start_date": "1999-01",
+                    "description": "Built batch pipelines in Python and SQL for 40 analysts. "
+                    "Led the whole company.",
+                    "highlights": [*role["highlights"], "Won an award."],
+                },
+                {**role, "employer": "Invented Corp"},
+            ],
+            skills=[
+                {**skill, "source_text": "Skills: Python, PostgreSQL"},
+                {"name": "Skills", "source_text": "Skills: Python, PostgreSQL"},
+            ],
+        )
+    )
+    document = (await upload(client)).json()
+    await drain_jobs(session_factory)
+
+    extracted = await facts(client, status="extracted")
+    assert [f["section"] for f in extracted] == ["experience", "skill", "education"]
+    data = extracted[0]["data"]
+    assert (data["location"], data["start_date"]) == (None, None)
+    assert data["description"] == role["highlights"][0]
+    assert data["highlights"] == role["highlights"]
+    assert extracted[1]["data"] == {"name": "Python", "proficiency": None, "last_used": None}
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert run["facts_dropped"] == 2  # the invented employer, and a heading posing as a skill
+
+
+async def test_a_real_role_with_a_bad_quote_gets_its_line_from_the_cv(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    role = json.loads(extraction())["experience"][0]
+    mock_ai.script(extraction(experience=[{**role, "source_text": "<cv_document>"}]))
+    await upload(client)
+    await drain_jobs(session_factory)
+    [fact] = await facts(client, status="extracted", section="experience")
+    assert fact["source_text"] == CV_TEXT[1]
+
+
+async def test_small_models_get_a_short_prompt_and_limits(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(extraction(skills=[], education=[]), extraction(experience=[]))
+    mock_ai.compact_prompts = True
+    mock_ai.max_part_chars = 170
+    await upload(client)
+    await drain_jobs(session_factory)
+
+    extracted = await facts(client, status="extracted")
+    assert [f["section"] for f in extracted] == ["experience", "skill", "skill", "education"]
+    assert all(
+        request.system == load_prompt("cv_extract_compact", "v1").system
+        and "<previous_role>" not in request.messages[0].content
+        for request in mock_ai.requests
+    )
+    asked = [request.json_schema["properties"] for request in mock_ai.requests]
+    assert [a["skills"].get("maxItems") for a in asked] == [40, 40]
+    # The first part has "March 2019 - Present". The second has no date range, so no roles.
+    assert [a["experience"].get("maxItems") for a in asked] == [6, None]
+    async with session_factory() as db:
+        run = (await db.execute(select(ExtractionRun))).scalar_one()
+    assert (run.status, run.prompt_version) == ("succeeded", "cv_extract_compact_v1")

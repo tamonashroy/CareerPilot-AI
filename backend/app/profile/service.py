@@ -39,7 +39,8 @@ from app.queue.models import BackgroundJob, JobStatus
 from app.storage import get_storage, new_key
 
 CV_EXTRACT_JOB_TYPE = "cv.extract"
-CV_EXTRACT_TIMEOUT_SECONDS = 900
+# A local model on a CPU needs about 15 minutes for a long CV.
+CV_EXTRACT_TIMEOUT_SECONDS = 3600
 SUPPORTING_SECTIONS = {
     Section.EXPERIENCE.value,
     Section.PROJECT.value,

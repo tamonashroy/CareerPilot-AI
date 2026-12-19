@@ -40,7 +40,12 @@ class Settings(BaseSettings):
     cv_parse_timeout_seconds: float = Field(default=60.0, gt=0)
 
     # `mock` is only for tests, so development never shows invented data.
-    llm_provider: Literal["groq", "anthropic", "mock"] = "groq"
+    llm_provider: Literal["ollama", "groq", "anthropic", "mock"] = "ollama"
+    # A model on our own hardware. Small models read short parts of a CV more reliably.
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:3b"
+    ollama_context_tokens: int = Field(default=8192, ge=4096)
+    ollama_part_chars: int = Field(default=2200, ge=1000)
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = "openai/gpt-oss-120b"
     # The account's limit for that model. 8,000 is the free plan. Long CVs are split to fit it.

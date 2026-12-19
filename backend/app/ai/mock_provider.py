@@ -15,6 +15,7 @@ class MockProvider:
     name: str = "mock"
     model: str = MOCK_MODEL
     max_part_chars: int = 100_000
+    compact_prompts: bool = False
     replies: list[str | LLMError] = field(default_factory=list)
     requests: list[LLMRequest] = field(default_factory=list)
 
@@ -22,6 +23,7 @@ class MockProvider:
         self.replies = list(replies)
         self.requests.clear()
         self.max_part_chars = 100_000
+        self.compact_prompts = False
 
     async def complete_json(self, request: LLMRequest) -> LLMResponse:
         self.requests.append(request)

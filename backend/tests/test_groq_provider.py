@@ -5,16 +5,16 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-import anthropic
 import httpx
 import pytest
 
-from app.ai.groq_provider import GroqProvider, strict_schema
+from app.ai.groq_provider import GroqProvider
 from app.ai.provider import LLMError, LLMRequest, Message
+from app.ai.schema import strict_schema
 from app.ai.service import load_prompt
 from app.profile.schemas import CvExtraction
 
-SCHEMA = anthropic.transform_schema(CvExtraction)
+SCHEMA = CvExtraction.model_json_schema()
 
 
 @pytest.fixture

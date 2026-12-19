@@ -13,7 +13,7 @@ flowchart LR
     api -- "CV originals" --> storage[("Storage<br/>local disk volume")]
     worker -- "read CV, save text" --> storage
     worker -- "parse in a child process" --> parser["app.profile.parse<br/>pypdf, python-docx"]
-    worker -- "structured extraction" --> claude["LLMProvider<br/>Groq or Anthropic"]
+    worker -- "structured extraction" --> claude["LLMProvider<br/>Ollama, Groq or Anthropic"]
     api -- "OpenID Connect" --> google["Google"]
     migrate["migrate<br/>one-shot Alembic"] -- schema --> db
 ```
@@ -26,6 +26,8 @@ flowchart LR
 | `migrate` | Runs `alembic upgrade head` once and exits. `api` and `worker` wait for it to succeed. |
 | `api` | FastAPI app (`app.asgi:app`). Writes uploaded CVs to the `cv-storage` volume. |
 | `worker` | Polls the job queue and runs one job at a time. Shares the `cv-storage` volume with `api`. |
+| `ollama` | Runs the local AI model. Starts only with `LLM_PROVIDER=ollama`. Not published. |
+| `ollama-pull` | Downloads the model into a volume once, then exits. |
 | `web` | Vite dev server for the React app. There's no production frontend image yet. |
 
 All published ports bind to `127.0.0.1`.
@@ -45,7 +47,7 @@ All published ports bind to `127.0.0.1`.
 | `app/email/` | The `EmailSender` interface and the development console sender |
 | `app/queue/` | Job model, queue service, handlers, worker |
 | `app/storage/` | The `Storage` interface and its local-disk implementation |
-| `app/ai/` | `LLMProvider` (Groq by default, Anthropic, and a test-only mock), `run_structured()` with validation and one retry, pricing, `ai_calls` log, versioned prompts in `prompts/` |
+| `app/ai/` | `LLMProvider` (Ollama by default, Groq, Anthropic, and a test-only mock), `run_structured()` with validation and one retry, pricing, `ai_calls` log, versioned prompts in `prompts/` |
 | `app/profile/` | CV upload checks, the parser child process, the `cv.extract` job, facts, skill links, versions and their endpoints |
 | `app/cli.py` | Operator commands: `make-admin`, `prune-auth`, and the sample job |
 | `alembic/` | Migrations |

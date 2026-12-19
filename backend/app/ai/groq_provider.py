@@ -6,13 +6,13 @@ here: they last up to a minute, far longer than the queue's first backoff.
 """
 
 import asyncio
-import json
 import logging
 from typing import Any
 
 import httpx
 
-from app.ai.provider import LLMError, LLMRequest, LLMResponse, Message
+from app.ai.provider import LLMError, LLMRequest, LLMResponse
+from app.ai.schema import estimate_tokens, strict_schema
 
 logger = logging.getLogger(__name__)
 
@@ -22,41 +22,9 @@ MAX_TOTAL_WAIT_SECONDS = 180.0
 DEFAULT_WAIT_SECONDS = 30.0
 # A longer wait than this means a daily limit, not the per-minute one.
 MAX_WAIT_SECONDS = 90.0
-# Deliberately pessimistic (English is nearer 4), so the estimate errs towards fitting.
-CHARS_PER_TOKEN = 3.3
 MIN_REPLY_TOKENS = 1000
 # Even without a tight token limit, one reply can only hold so many facts.
 MAX_PART_CHARS = 40_000
-
-
-def strict_schema(node: Any) -> Any:
-    """Adapts a JSON schema to Groq's strict mode, where every property must be required (optional
-    ones are already nullable), and drops labels that only cost tokens."""
-    if isinstance(node, list):
-        return [strict_schema(item) for item in node]
-    if not isinstance(node, dict):
-        return node
-    result: dict[str, Any] = {}
-    for key, value in node.items():
-        if key in ("properties", "$defs"):
-            # The keys here are names, not schema keywords: a property may be called "title".
-            result[key] = {name: strict_schema(child) for name, child in value.items()}
-        elif key in ("title", "default"):
-            continue
-        elif key == "description" and value.startswith("{"):
-            continue  # constraints such as "{maxLength: 300}", which Pydantic checks anyway
-        else:
-            result[key] = strict_schema(value)
-    if "properties" in result:
-        result["required"] = list(result["properties"])
-        result["additionalProperties"] = False
-    return result
-
-
-def _estimate_tokens(system: str, messages: list[Message], schema: dict[str, Any]) -> int:
-    chars = len(system) + sum(len(m.content) for m in messages)
-    chars += len(json.dumps(schema, separators=(",", ":")))
-    return int(chars / CHARS_PER_TOKEN) + 100
 
 
 def _wait_seconds(response: httpx.Response) -> float:
@@ -101,6 +69,7 @@ def _truncated() -> LLMError:
 
 class GroqProvider:
     name = "groq"
+    compact_prompts = False
 
     def __init__(
         self,
@@ -119,12 +88,12 @@ class GroqProvider:
     async def complete_json(self, request: LLMRequest) -> LLMResponse:
         schema = strict_schema(request.json_schema)
         messages = request.messages
-        room = self._tokens_per_minute - _estimate_tokens(request.system, messages, schema)
+        room = self._tokens_per_minute - estimate_tokens(request.system, messages, schema)
         if room < request.max_tokens and any(m.role == "assistant" for m in messages):
             # A correction turn: leave out the rejected reply so the new one has room. The
             # validation errors, in the last message, still say what to fix.
             messages = [m for m in messages if m.role != "assistant"]
-            room = self._tokens_per_minute - _estimate_tokens(request.system, messages, schema)
+            room = self._tokens_per_minute - estimate_tokens(request.system, messages, schema)
         if room < MIN_REPLY_TOKENS:
             raise LLMError(
                 "ai_request_too_large",

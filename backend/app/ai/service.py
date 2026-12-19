@@ -13,13 +13,13 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-import anthropic
 from pydantic import BaseModel, ValidationError
 
 from app.ai.anthropic_provider import AnthropicProvider
 from app.ai.groq_provider import GroqProvider
 from app.ai.mock_provider import MockProvider
 from app.ai.models import AICall
+from app.ai.ollama_provider import OllamaProvider
 from app.ai.pricing import cost_usd
 from app.ai.provider import LLMError, LLMProvider, LLMRequest, Message
 from app.core.config import get_settings
@@ -65,6 +65,13 @@ def get_provider() -> LLMProvider:
     settings = get_settings()
     if settings.llm_provider == "mock":
         return MockProvider()
+    if settings.llm_provider == "ollama":
+        return OllamaProvider(
+            base_url=settings.ollama_base_url,
+            model=settings.ollama_model,
+            context_tokens=settings.ollama_context_tokens,
+            max_part_chars=settings.ollama_part_chars,
+        )
     if settings.llm_provider == "groq":
         key = settings.groq_api_key.get_secret_value()
         if not key:
@@ -103,7 +110,7 @@ async def run_structured[ModelT: BaseModel](
     output_model: type[ModelT],
 ) -> ModelT:
     provider = get_provider()
-    schema = anthropic.transform_schema(output_model)
+    schema = output_model.model_json_schema()
     messages = [Message("user", user_message)]
     errors: list[str] = []
 

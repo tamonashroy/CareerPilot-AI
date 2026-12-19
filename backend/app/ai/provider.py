@@ -17,7 +17,7 @@ class Message:
 class LLMRequest:
     system: str
     messages: list[Message]
-    # A JSON schema the reply must follow. Providers that support constrained output use it.
+    # The JSON schema the reply must follow. Each provider adapts it to what its API accepts.
     json_schema: dict[str, Any]
     max_tokens: int = 16000
 
@@ -49,5 +49,7 @@ class LLMProvider(Protocol):
     model: str
     # The most document text one call can take. Callers split longer documents into parts.
     max_part_chars: int
+    # True for small models, which follow a short prompt better than a thorough one.
+    compact_prompts: bool
 
     async def complete_json(self, request: LLMRequest) -> LLMResponse: ...

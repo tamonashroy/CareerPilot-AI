@@ -205,7 +205,7 @@ function UploadCard() {
         {upload.isSuccess && (
           <Alert variant="success">
             {upload.data.latest_run && isRunActive(upload.data.latest_run)
-              ? "Uploaded. We're reading it now; this can take a few minutes for a long CV."
+              ? "Uploaded. We're reading it now; this can take 10 to 15 minutes with a local AI model, or a minute or two with a hosted one."
               : "You've uploaded this file before, so here it is again."}
           </Alert>
         )}

@@ -4,8 +4,8 @@ Safety rules:
 - Only this document's unreviewed (`extracted`) facts are replaced, in one transaction, at the
   very end. Confirmed facts, links and versions are never touched, so a failure anywhere leaves
   the profile as it was.
-- A fact is kept only if its `source_text` really appears in the CV text. That drops anything the
-  AI made up instead of copying.
+- A fact is kept only if its `source_text` really appears in the CV text, and values beside it that
+  aren't in the CV are cleared. That removes what the AI made up instead of copying.
 - A CV too long for one AI call is read in parts, and a role split between two parts is rejoined.
 - The handler is idempotent: a run that already finished is skipped.
 """
@@ -21,13 +21,21 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select
 
 from app.ai import service as ai
-from app.ai.provider import LLMError
+from app.ai.provider import LLMError, LLMProvider
 from app.core.config import get_settings
 from app.db.owned import get_owned
 from app.db.session import SessionFactory, get_session_factory
 from app.profile.models import CvDocument, ExtractionRun, ExtractionStatus, ProfileFact
 from app.profile.parse import ParseError, extract_text
-from app.profile.schemas import CvExtraction, ExtractedExperience, FactSource, FactStatus, Section
+from app.profile.schemas import (
+    CompactCvExtraction,
+    CompactCvExtractionWithoutRoles,
+    CvExtraction,
+    ExtractedExperience,
+    FactSource,
+    FactStatus,
+    Section,
+)
 from app.queue.errors import PermanentJobError
 from app.storage import get_storage, new_key
 
@@ -35,10 +43,13 @@ logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "cv_extract"
 PROMPT_VERSION = "v3"
-# Each part can mean a minute's wait on a rate-limited plan, and the job must end in time.
-MAX_PARTS = 8
+COMPACT_PROMPT_NAME = "cv_extract_compact"
+COMPACT_PROMPT_VERSION = "v1"
+# Each part can mean a minute's wait on a rate-limited plan, or three minutes on a local model,
+# and the job must end in time.
+MAX_PARTS = 16
 # A part this short isn't split again when the AI's reply is cut off.
-MIN_SPLIT_CHARS = 1500
+MIN_SPLIT_CHARS = 800
 
 _DASHES = dict.fromkeys([0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2212], "-")
 _QUOTES = {0x2018: "'", 0x2019: "'", 0x201C: '"', 0x201D: '"'}
@@ -70,6 +81,80 @@ def is_quoted(quote: str, cv_text: str) -> bool:
     return bool(key) and key in _quote_key(cv_text)
 
 
+def _role_line(role: dict[str, Any], cv_text: str) -> str | None:
+    """The CV line that names a role's employer, if the job title is on it or next to it."""
+    title, employer = _quote_key(role["title"]), _quote_key(role["employer"])
+    lines = [line.strip() for line in cv_text.split("\n") if line.strip()]
+    keys = [_quote_key(line) for line in lines]
+    for index, key in enumerate(keys):
+        if employer in key and any(title in near for near in keys[max(index - 1, 0) : index + 2]):
+            return lines[index][:2000]
+    return None
+
+
+_LEVEL_WORDS = {
+    "beginner": ("beginner", "basic", "novice", "elementary"),
+    "intermediate": ("intermediate", "working knowledge", "proficient", "conversational"),
+    "advanced": ("advanced", "fluent", "strong", "proficient"),
+    "expert": ("expert", "native", "mother tongue"),
+}
+# Headings that small models return as if they were skills.
+_SKILL_HEADINGS = {
+    "skills", "technical skills", "soft skills", "key skills", "core skills", "core competencies",
+    "competencies", "languages", "tools", "technologies",
+}  # fmt: skip
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+# Fields that must be in the CV for the fact to be kept at all, and optional ones to clear if not.
+_REQUIRED_FIELDS = {
+    Section.EXPERIENCE: ("title", "employer"),
+    Section.EDUCATION: ("institution",),
+}
+_OPTIONAL_FIELDS = (
+    "location", "role", "url", "qualification", "field_of_study", "grade", "issuer", "credential_id"
+)  # fmt: skip
+_DATE_FIELDS = ("start_date", "end_date", "issued_date", "expiry_date")
+
+
+def _quoted_sentences(text: str, cv_text: str) -> str | None:
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    return " ".join(s for s in sentences if is_quoted(s, cv_text)) or None
+
+
+def _grounded(
+    section: Section, data: dict[str, Any], quote: str, cv_text: str
+) -> dict[str, Any] | None:
+    """The fact with every value the CV doesn't contain removed, or None if what's left says
+    nothing. A real quote doesn't prove the fields filled in beside it."""
+    data = dict(data)
+    if not all(is_quoted(data[name], cv_text) for name in _REQUIRED_FIELDS.get(section, ())):
+        return None
+    for name in _OPTIONAL_FIELDS:
+        if data.get(name) and not is_quoted(data[name], cv_text):
+            data[name] = None
+    years = set(_YEAR.findall(cv_text))
+    for name in _DATE_FIELDS:
+        if data.get(name) and data[name][:4] not in years:
+            data[name] = None
+    if data.get("description"):
+        data["description"] = _quoted_sentences(data["description"], cv_text)
+    for name in ("highlights", "technologies"):
+        if name in data:
+            data[name] = [item for item in data[name] if is_quoted(item, cv_text)]
+    if section is Section.SUMMARY:
+        text = _quoted_sentences(data["text"], cv_text)
+        return {"text": text} if text else None
+    if section is Section.SKILL:
+        if comparable(data["name"]).rstrip(" :") in _SKILL_HEADINGS:
+            return None
+        # A level or date has to be stated with the skill, not just somewhere in the CV.
+        near = comparable(quote)
+        if not any(word in near for word in _LEVEL_WORDS.get(data["proficiency"] or "", ())):
+            data["proficiency"] = None
+        if data["last_used"] and data["last_used"][:4] not in near:
+            data["last_used"] = None
+    return data
+
+
 def supported_facts(
     extraction: CvExtraction, cv_text: str
 ) -> tuple[list[tuple[Section, dict[str, Any], str]], int]:
@@ -80,8 +165,17 @@ def supported_facts(
     dropped = 0
     for section, data, source_text in extraction.facts():
         if not is_quoted(source_text, cv_text):
+            # A real role with a badly copied quote is too much to lose, so look it up.
+            found = _role_line(data, cv_text) if section is Section.EXPERIENCE else None
+            if found is None:
+                dropped += 1
+                continue
+            source_text = found
+        grounded = _grounded(section, data, source_text, cv_text)
+        if grounded is None:
             dropped += 1
             continue
+        data = grounded
         key = (section, comparable(repr(sorted(data.items()))))
         if key in seen:
             continue
@@ -172,10 +266,24 @@ def merge_parts(parts: list[CvExtraction]) -> CvExtraction:
     )
 
 
+def _prompt(provider: LLMProvider) -> ai.Prompt:
+    if provider.compact_prompts:
+        return ai.load_prompt(COMPACT_PROMPT_NAME, COMPACT_PROMPT_VERSION)
+    return ai.load_prompt(PROMPT_NAME, PROMPT_VERSION)
+
+
+def _output_model(provider: LLMProvider, part: str) -> type[CvExtraction]:
+    if not provider.compact_prompts:
+        return CvExtraction
+    return CompactCvExtraction if _DATE_RANGE.search(part) else CompactCvExtractionWithoutRoles
+
+
 async def _extract(
     session_factory: SessionFactory, owner_id: uuid.UUID, cv_text: str
 ) -> CvExtraction:
-    pending = split_text(cv_text, ai.get_provider().max_part_chars)
+    provider = ai.get_provider()
+    prompt = _prompt(provider)
+    pending = split_text(cv_text, provider.max_part_chars)
     if len(pending) > MAX_PARTS:
         raise LLMError(
             "ai_request_too_large",
@@ -187,7 +295,8 @@ async def _extract(
     while pending:
         part = pending.pop(0)
         message = "Extract the profile from this CV.\n\n" + ai.data_block("cv_document", part)
-        if previous_role:
+        # Small models copy from this context instead of the CV, so they don't get it.
+        if previous_role and not provider.compact_prompts:
             context = previous_role.model_dump_json(exclude={"highlights", "description"})
             message += "\n\n" + ai.data_block("previous_role", context)
             message += (
@@ -200,9 +309,9 @@ async def _extract(
                 session_factory,
                 owner_id=owner_id,
                 purpose="cv_extract",
-                prompt=ai.load_prompt(PROMPT_NAME, PROMPT_VERSION),
+                prompt=prompt,
                 user_message=message,
-                output_model=CvExtraction,
+                output_model=_output_model(provider, part),
             )
         except LLMError as exc:
             # A dense part can need a longer reply than fits, so try it in halves.
@@ -225,6 +334,11 @@ async def run_cv_extraction(payload: dict[str, Any]) -> dict[str, Any]:
     except (KeyError, ValueError) as exc:
         raise PermanentJobError("invalid cv.extract payload") from exc
 
+    try:
+        prompt_id = _prompt(ai.get_provider()).id
+    except ai.AINotConfiguredError:
+        prompt_id = None  # reported below, after the CV itself has been checked
+
     session_factory = get_session_factory()
     async with session_factory.begin() as db:
         run = await get_owned(db, ExtractionRun, owner_id, run_id)
@@ -236,7 +350,7 @@ async def run_cv_extraction(payload: dict[str, Any]) -> dict[str, Any]:
         if document is None:
             return {"skipped": "document_deleted"}
         run.status = ExtractionStatus.RUNNING
-        run.prompt_version = f"{PROMPT_NAME}_{PROMPT_VERSION}"
+        run.prompt_version = prompt_id
 
     try:
         cv_text = await _document_text(session_factory, owner_id, document.id)

@@ -66,8 +66,7 @@ async def test_valid_output_is_returned_and_logged(
     assert call.input_tokens is not None and call.output_tokens is not None
     assert call.cost_usd is not None
     assert call.latency_ms >= 0
-    # The schema sent to the provider forbids extra keys.
-    assert mock_ai.requests[0].json_schema["additionalProperties"] is False
+    assert mock_ai.requests[0].json_schema == Greeting.model_json_schema()
 
 
 async def test_invalid_json_is_retried_once_with_the_errors(

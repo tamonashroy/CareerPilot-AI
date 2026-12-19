@@ -9,7 +9,11 @@ x-backend: &backend
     GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     STORAGE_DIR: /data/storage
-    LLM_PROVIDER: ${LLM_PROVIDER:-groq}
+    LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+    OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+    OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+    OLLAMA_CONTEXT_TOKENS: ${OLLAMA_CONTEXT_TOKENS:-8192}
+    OLLAMA_PART_CHARS: ${OLLAMA_PART_CHARS:-2200}
     GROQ_API_KEY: ${GROQ_API_KEY:-}
     GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
     GROQ_TOKENS_PER_MINUTE: ${GROQ_TOKENS_PER_MINUTE:-8000}
@@ -88,7 +92,38 @@ services:
       api:
         condition: service_healthy
 
+  # The local AI model. Both services start only when COMPOSE_PROFILES is `ollama`, which
+  # .env.example ties to LLM_PROVIDER. Not published: only the worker needs it.
+  ollama:
+    image: ollama/ollama:0.40.24
+    profiles: ["ollama"]
+    restart: unless-stopped
+    environment:
+      # The first load after a start reads 2 GB from disk, which can take over the default 5m.
+      OLLAMA_LOAD_TIMEOUT: 20m
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Downloads the model once (about 2 GB), then exits. Later starts find it in the volume.
+  ollama-pull:
+    image: ollama/ollama:0.40.24
+    profiles: ["ollama"]
+    command: ["pull", "${OLLAMA_MODEL:-qwen2.5:3b}"]
+    restart: on-failure:5
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      ollama:
+        condition: service_healthy
+
 volumes:
   db-data:
+  # Downloaded AI models.
+  ollama-models:
   # Uploaded CVs and their extracted text, shared by the API and the worker.
   cv-storage:
