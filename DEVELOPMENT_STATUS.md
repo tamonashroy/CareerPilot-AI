@@ -1,13 +1,13 @@
 # Development status
 
-**Current increment:** 2 (Profile from CV) is built on branch `feat/increment-2`, not yet merged. Real AI extraction is **blocked until an `ANTHROPIC_API_KEY` is set**; everything else works now. Increments 0 and 1 are merged.
-**Last updated:** 2026-12-10
+**Current increment:** 2 (Profile from CV) is built on branch `feat/increment-2`, not yet merged. Real AI extraction is **blocked until a `GROQ_API_KEY` is set**; everything else works now. Increments 0 and 1 are merged.
+**Last updated:** 2026-12-19
 
 ## Roadmap "done when" for Increment 2
 
 | Criterion | Result |
 |---|---|
-| I can upload my CV and end with a confirmed profile I trust | **Partly done.** Upload, parsing, review, confirm, manual entry and versions all work against the Compose stack. The AI step is tested with the mock provider only, so a real CV hasn't been run through Claude yet. |
+| I can upload my CV and end with a confirmed profile I trust | **Partly done.** Upload, parsing, review, confirm, manual entry and versions all work against the Compose stack. The AI step is tested with the mock provider only, so a real CV hasn't been extracted yet. |
 
 ## Features
 
@@ -18,7 +18,9 @@
 | Text extraction in a child process (timeout; 1 GB memory limit on Linux) | Implemented & tested |
 | Clear rejection of password-protected, corrupted, scanned (no text) and oversized files | Implemented & tested |
 | `cv.extract` background job (idempotent, one active run per CV, retries transient AI errors) | Implemented & tested |
-| AI extraction with Claude (`LLMProvider`, structured outputs, refusal fallback) | Implemented, untested against the real API: **blocked (needs `ANTHROPIC_API_KEY`)**. Tested with the mock provider. |
+| AI extraction with Groq (default, GPT-OSS 120B, strict JSON schema, waits out rate limits) | Implemented, untested against the real API: **blocked (needs `GROQ_API_KEY`)**. Tested with a fake HTTP transport. |
+| AI extraction with Claude (`LLM_PROVIDER=anthropic`) | Implemented, untested: no successful real extraction yet |
+| Long CVs read in parts, with split roles rejoined | Implemented & tested (mock provider) |
 | Validation, one retry with the errors, clean failure that leaves the profile unchanged | Implemented & tested |
 | Quote check: drops extracted facts whose source passage isn't in the CV | Implemented & tested |
 | AI call log (`ai_calls`: model, prompt version, tokens, cost, latency) | Implemented & tested |
@@ -29,13 +31,17 @@
 | Profile in the account export; account deletion removes profile rows and stored files | Implemented & tested |
 | Cross-user isolation for CVs, files, facts, links and versions | Implemented & tested |
 | `cv_import` feature flag on upload and re-run (`require_feature`) | Implemented & tested |
-| Google sign-in with real credentials | Credentials are now in `.env`, and the stack redirects to Google correctly. **The round trip hasn't been tried by hand yet** (no callback has reached the API). |
+| Google sign-in with real credentials | Implemented & tested; the product owner has signed in with a real Google account |
 | Increments 0–1 features | Implemented & tested (see git history for details) |
 | Increments 3–7 | Not started |
 
 Nothing in development shows mocked data: `LLM_PROVIDER=mock` is refused unless `APP_ENV=test`.
 
-## Latest check results (2026-12-10)
+## Latest check results
+
+**2026-12-19, after adding Groq:** Ruff and mypy clean, pytest **176 passed**, frontend lint and `tsc` clean, Vitest **53 passed**. Playwright and the manual checks below were not re-run.
+
+**2026-12-10:**
 
 **Backend** (against the Compose database on port 5433, `REQUIRE_DB_TESTS=1`):
 - Ruff lint: all checks passed. Ruff format: 87 files already formatted.
@@ -64,7 +70,8 @@ Nothing in development shows mocked data: `LLM_PROVIDER=mock` is refused unless 
 
 ## Known issues
 
-- **Real extraction needs `ANTHROPIC_API_KEY`.** It costs roughly $0.05–0.15 per CV with `claude-opus-5-5`. The prompt and the quote check haven't yet met a real CV.
+- **Real extraction needs `GROQ_API_KEY`** (free plan available). The prompt and the quote check haven't yet met a real CV.
+- **Groq's free plan is slow for long CVs.** At 8,000 tokens per minute a long CV takes a few minutes, and the worker sends no emails meanwhile (ADR 0004).
 - **pypdf may jumble two-column PDF layouts.** The quote check stops that from producing invented facts, but fewer facts may be found. Try pdfplumber only if a real CV shows the problem.
 - **Re-running extraction replaces that CV's unreviewed facts**, including edits made to them without confirming. The UI warns before re-running.
 - **The parser's memory limit applies only on Linux.** Native Windows development has the timeout only.
@@ -74,6 +81,5 @@ Nothing in development shows mocked data: `LLM_PROVIDER=mock` is refused unless 
 
 ## Next step
 
-1. Add `ANTHROPIC_API_KEY` to `.env`, run `docker compose up -d`, and import your real CV. Check that the facts and their quotes are right, then record any prompt problems here.
-2. Try a real Google sign-in.
-3. Merge `feat/increment-2`, then plan Increment 3 (Jobs in).
+1. Add `GROQ_API_KEY` to `.env`, run `docker compose up -d`, and import your real CV. Check that the facts and their quotes are right, then record any prompt problems here.
+2. Merge `feat/increment-2`, then plan Increment 3 (Jobs in).

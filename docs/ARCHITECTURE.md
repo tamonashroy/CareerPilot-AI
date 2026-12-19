@@ -13,7 +13,7 @@ flowchart LR
     api -- "CV originals" --> storage[("Storage<br/>local disk volume")]
     worker -- "read CV, save text" --> storage
     worker -- "parse in a child process" --> parser["app.profile.parse<br/>pypdf, python-docx"]
-    worker -- "structured extraction" --> claude["LLMProvider<br/>Anthropic"]
+    worker -- "structured extraction" --> claude["LLMProvider<br/>Groq or Anthropic"]
     api -- "OpenID Connect" --> google["Google"]
     migrate["migrate<br/>one-shot Alembic"] -- schema --> db
 ```
@@ -45,7 +45,7 @@ All published ports bind to `127.0.0.1`.
 | `app/email/` | The `EmailSender` interface and the development console sender |
 | `app/queue/` | Job model, queue service, handlers, worker |
 | `app/storage/` | The `Storage` interface and its local-disk implementation |
-| `app/ai/` | `LLMProvider` (Anthropic and a test-only mock), `run_structured()` with validation and one retry, pricing, `ai_calls` log, versioned prompts in `prompts/` |
+| `app/ai/` | `LLMProvider` (Groq by default, Anthropic, and a test-only mock), `run_structured()` with validation and one retry, pricing, `ai_calls` log, versioned prompts in `prompts/` |
 | `app/profile/` | CV upload checks, the parser child process, the `cv.extract` job, facts, skill links, versions and their endpoints |
 | `app/cli.py` | Operator commands: `make-admin`, `prune-auth`, and the sample job |
 | `alembic/` | Migrations |

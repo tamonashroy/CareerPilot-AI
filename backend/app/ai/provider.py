@@ -47,5 +47,7 @@ class LLMError(Exception):
 class LLMProvider(Protocol):
     name: str
     model: str
+    # The most document text one call can take. Callers split longer documents into parts.
+    max_part_chars: int
 
     async def complete_json(self, request: LLMRequest) -> LLMResponse: ...

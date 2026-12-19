@@ -16,6 +16,7 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 class AnthropicProvider:
     name = "anthropic"
+    max_part_chars = 100_000  # every CV the parser accepts
 
     def __init__(self, api_key: str, model: str) -> None:
         # The SDK retries rate limits, overloads and connection errors twice by itself.

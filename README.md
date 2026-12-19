@@ -42,9 +42,13 @@ Password-reset links appear in the same log. To clear out expired sessions and u
 
 Create an OAuth client of type "Web application" in Google Cloud Console, with the authorised redirect URI `http://localhost:5173/api/v1/auth/google/callback`. Put its ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then run `docker compose up -d`. A **Continue with Google** button appears on the sign-in page.
 
-### Import your CV (needs an Anthropic API key)
+### Import your CV (needs a free Groq API key)
 
-AI extraction uses Claude. Create a key at https://console.anthropic.com/settings/keys, put it in `.env` as `ANTHROPIC_API_KEY`, and run `docker compose up -d`. Each CV costs roughly $0.05–0.15 with the default model (`ANTHROPIC_MODEL=claude-opus-5-5`). Every call's model, tokens and cost are recorded in the `ai_calls` table.
+AI extraction uses GPT-OSS 120B on Groq, which has a free plan. Create a key at https://console.groq.com/keys, put it in `.env` as `GROQ_API_KEY`, and run `docker compose up -d`. On the free plan a long CV is read in parts and can take a few minutes. If your account has a higher limit, set `GROQ_TOKENS_PER_MINUTE` to match.
+
+To use Claude instead, set `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` (roughly $0.05–0.15 per CV). A deployment needs the same variables and outbound HTTPS, nothing else.
+
+ Every call's model, tokens and cost are recorded in the `ai_calls` table.
 
 Then open **Profile → Import a CV**, upload a PDF or .docx (up to 10 MB), and wait for **Done**. On **Review**, check each fact against its passage from the CV, then confirm, edit or discard it. Nothing joins your profile until you confirm it. Without a key, uploads still work but the extraction fails with a clear message, and you can add everything by hand on the Profile page.
 

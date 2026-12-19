@@ -40,7 +40,11 @@ class Settings(BaseSettings):
     cv_parse_timeout_seconds: float = Field(default=60.0, gt=0)
 
     # `mock` is only for tests, so development never shows invented data.
-    llm_provider: Literal["anthropic", "mock"] = "anthropic"
+    llm_provider: Literal["groq", "anthropic", "mock"] = "groq"
+    groq_api_key: SecretStr = SecretStr("")
+    groq_model: str = "openai/gpt-oss-120b"
+    # The account's limit for that model. 8,000 is the free plan. Long CVs are split to fit it.
+    groq_tokens_per_minute: int = Field(default=8000, ge=6000)
     anthropic_api_key: SecretStr = SecretStr("")
     anthropic_model: str = "claude-opus-5-5"
 
@@ -75,10 +79,6 @@ class Settings(BaseSettings):
     @property
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret.get_secret_value())
-
-    @property
-    def ai_configured(self) -> bool:
-        return self.llm_provider == "mock" or bool(self.anthropic_api_key.get_secret_value())
 
     @property
     def google_redirect_uri(self) -> str:

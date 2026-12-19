@@ -12,6 +12,10 @@ PRICES_PER_MILLION: dict[str, tuple[Decimal, Decimal]] = {
     "claude-sonnet-5-5": (Decimal("2"), Decimal("10")),
     "claude-sonnet-5": (Decimal("2"), Decimal("10")),
     "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50")),
+    # Groq's paid-plan prices. Its free plan charges nothing, so there this is the would-be cost.
+    "openai/gpt-oss-120b": (Decimal("0.33"), Decimal("0.71")),
+    "openai/gpt-oss-20b": (Decimal("0.17"), Decimal("0.36")),
+    "qwen/qwen3.8-27b": (Decimal("0.80"), Decimal("4")),
     "mock-model": (Decimal("0"), Decimal("0")),
 }
 

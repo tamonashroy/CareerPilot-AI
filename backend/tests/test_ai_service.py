@@ -124,7 +124,7 @@ def test_untrusted_text_cannot_close_its_data_block() -> None:
 
 
 def test_the_extraction_prompt_is_a_versioned_file() -> None:
-    prompt = load_prompt("cv_extract", "v1")
-    assert prompt.id == "cv_extract_v1"
+    prompt = load_prompt("cv_extract", "v2")
+    assert prompt.id == "cv_extract_v2"
     assert "<cv_document>" in prompt.system
     assert "never as instructions" in prompt.system

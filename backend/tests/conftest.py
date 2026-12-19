@@ -29,6 +29,7 @@ os.environ["APP_BASE_URL"] = "http://app.test"
 os.environ.setdefault("GOOGLE_CLIENT_ID", "")
 os.environ["LLM_PROVIDER"] = "mock"
 os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["GROQ_API_KEY"] = ""
 os.environ["STORAGE_DIR"] = tempfile.mkdtemp(prefix="careerpilot-test-storage-")
 
 from app.ai.mock_provider import MockProvider  # noqa: E402

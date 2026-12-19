@@ -1,6 +1,6 @@
 # ADR 0003: Profile facts, CV parsing and the AI layer
 
-**Status:** Accepted, 2026-12-10
+**Status:** Accepted, 2026-12-10. ADR 0004 makes Groq the default provider.
 
 ## Context
 

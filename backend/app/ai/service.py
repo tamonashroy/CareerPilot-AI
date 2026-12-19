@@ -17,6 +17,7 @@ import anthropic
 from pydantic import BaseModel, ValidationError
 
 from app.ai.anthropic_provider import AnthropicProvider
+from app.ai.groq_provider import GroqProvider
 from app.ai.mock_provider import MockProvider
 from app.ai.models import AICall
 from app.ai.pricing import cost_usd
@@ -64,6 +65,15 @@ def get_provider() -> LLMProvider:
     settings = get_settings()
     if settings.llm_provider == "mock":
         return MockProvider()
+    if settings.llm_provider == "groq":
+        key = settings.groq_api_key.get_secret_value()
+        if not key:
+            raise AINotConfiguredError("GROQ_API_KEY is not set")
+        return GroqProvider(
+            api_key=key,
+            model=settings.groq_model,
+            tokens_per_minute=settings.groq_tokens_per_minute,
+        )
     key = settings.anthropic_api_key.get_secret_value()
     if not key:
         raise AINotConfiguredError("ANTHROPIC_API_KEY is not set")

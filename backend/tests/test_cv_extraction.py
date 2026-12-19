@@ -11,10 +11,10 @@ from app.ai.models import AICall
 from app.ai.provider import LLMError
 from app.core.config import get_settings
 from app.db.session import SessionFactory
-from app.profile.extraction import comparable
+from app.profile.extraction import comparable, split_text
 from app.profile.models import ExtractionRun
 from app.queue.models import BackgroundJob, JobStatus
-from tests.cv_files import make_docx, make_encrypted_pdf, make_pdf
+from tests.cv_files import CV_TEXT, make_docx, make_encrypted_pdf, make_pdf
 from tests.profile_support import extraction, facts, upload
 from tests.support import Accounts, drain_jobs
 
@@ -303,3 +303,82 @@ def test_source_passages_match_despite_pdf_formatting() -> None:
     en_dash, left, right, bullet = chr(0x2013), chr(0x201C), chr(0x201D), chr(0x2022)
     cv = f"Built  batch\npipelines {en_dash} in {left}Python{right} {bullet} fast"
     assert comparable('built batch pipelines - in "Python" fast') in comparable(cv)
+
+
+def test_split_text_keeps_every_word_and_prefers_blank_lines() -> None:
+    text = "\n\n".join(f"Role {n}\n" + "did things " * 20 for n in range(12))
+    parts = split_text(text, 600)
+    assert len(parts) > 1 and all(len(part) <= 600 for part in parts)
+    assert " ".join(parts).split() == text.split()
+    assert all(part.startswith("Role") for part in parts)
+    assert split_text("short", 600) == ["short"]
+    assert split_text("x" * 1300, 600) == ["x" * 600, "x" * 600, "x" * 100]
+
+
+async def test_a_long_cv_is_read_in_parts_and_a_split_role_is_rejoined(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    first = json.loads(extraction())
+    role = first["experience"][0]
+    second = {**role, "highlights": ["Skills: Python, PostgreSQL, Apache Airflow"]}
+    mock_ai.script(
+        extraction(education=[]),
+        # The skills repeat, as they would if both parts mention them.
+        extraction(experience=[second]),
+    )
+    mock_ai.max_part_chars = 170
+    await upload(client)
+    await drain_jobs(session_factory)
+
+    extracted = await facts(client, status="extracted")
+    assert [f["section"] for f in extracted] == ["experience", "skill", "skill", "education"]
+    assert extracted[0]["data"]["highlights"] == role["highlights"] + second["highlights"]
+
+    one, two = (request.messages[0].content for request in mock_ai.requests)
+    assert CV_TEXT[0] in one and CV_TEXT[-1] not in one and "<previous_role>" not in one
+    assert CV_TEXT[-1] in two and CV_TEXT[0] not in two
+    assert "<previous_role>" in two and role["employer"] in two
+
+
+async def test_roles_with_different_dates_are_not_joined(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    role = json.loads(extraction())["experience"][0]
+    mock_ai.script(
+        extraction(),
+        extraction(
+            experience=[{**role, "start_date": "2012", "end_date": "2014", "is_current": False}]
+        ),
+    )
+    mock_ai.max_part_chars = 170
+    await upload(client)
+    await drain_jobs(session_factory)
+    assert len(await facts(client, status="extracted", section="experience")) == 2
+
+
+async def test_a_part_whose_reply_is_cut_off_is_split_again(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(
+        LLMError("ai_output_truncated", "cut off", transient=False), extraction(), extraction()
+    )
+    await upload(client, make_pdf(CV_TEXT + [f"Line {n} of more detail" for n in range(100)]))
+    await drain_jobs(session_factory)
+    assert len(mock_ai.requests) == 3
+    assert len(await facts(client, status="extracted")) == 4
+
+
+async def test_a_cv_needing_too_many_parts_fails_clearly(
+    accounts: Accounts, session_factory: SessionFactory, mock_ai: MockProvider
+) -> None:
+    client = await accounts.signed_in("ada@example.com")
+    mock_ai.script(extraction())
+    mock_ai.max_part_chars = 20
+    document = (await upload(client)).json()
+    await drain_jobs(session_factory)
+    run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
+    assert (run["status"], run["error_code"]) == ("failed", "ai_request_too_large")
+    assert mock_ai.requests == []
