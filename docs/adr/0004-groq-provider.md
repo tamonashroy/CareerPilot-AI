@@ -13,9 +13,10 @@ Groq hosts open-weight models, has a free plan, and supports strict JSON-schema 
 1. **`LLM_PROVIDER` is `groq` (default) or `anthropic`.** Both stay supported, and switching is a change of environment variables.
 2. **Default model: `openai/gpt-oss-120b`.** It is a production model on Groq and cheaper there than Qwen 3.8 27B, which is listed as a preview. `GROQ_MODEL` changes it.
 3. **Plain `httpx`, no SDK.** It is one POST endpoint and `httpx` is already a dependency.
-4. **Long CVs are read in parts.** Each provider states `max_part_chars`. For Groq it follows `GROQ_TOKENS_PER_MINUTE` (6,000 characters at 8,000 tokens). Each part gets the last role of the part before, so a role split across two parts is rejoined. A part whose reply is cut off is halved. At most 8 parts are read.
-5. **The provider waits out the per-minute limit**, using Groq's `retry-after`, up to 4 times per call. A wait above 90 seconds means a longer limit, so the run fails with `ai_quota_exceeded`.
-6. **Prompt `cv_extract_v2`** adds rules for parts and for null values.
+4. **Long CVs are read in parts.** Each provider states `max_part_chars`. For Groq it follows `GROQ_TOKENS_PER_MINUTE` (6,000 characters at 8,000 tokens). Cuts are made just before a role where possible, and never right after a role's heading. Each part gets the last role of the part before, so a role split across two parts is rejoined. A part whose reply is cut off is halved. At most 8 parts are read.
+5. **The provider waits out the per-minute limit**, using Groq's `retry-after`, for up to 3 minutes per call. A wait above 90 seconds means a longer limit, so the run fails with `ai_quota_exceeded`.
+6. **Prompt `cv_extract_v2`** adds rules for parts and for null values. **`cv_extract_v3`** limits quotes to one short line, asks for every bullet, and keeps list headings out of skill quotes, because on a real CV the model changed words in long quotes and the quote check then dropped a real role.
+7. **The quote check ignores all spacing and a final full stop.** PDFs break lines inside hyphenated words, which made faithful quotes fail. Words and their order must still match.
 
 ## Alternatives considered
 

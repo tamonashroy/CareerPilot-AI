@@ -1,13 +1,13 @@
 # Development status
 
-**Current increment:** 2 (Profile from CV) is built on branch `feat/increment-2`, not yet merged. Real AI extraction is **blocked until a `GROQ_API_KEY` is set**; everything else works now. Increments 0 and 1 are merged.
+**Current increment:** 2 (Profile from CV) is built on branch `feat/increment-2`, not yet merged. Real AI extraction works with Groq. Increments 0 and 1 are merged.
 **Last updated:** 2026-12-19
 
 ## Roadmap "done when" for Increment 2
 
 | Criterion | Result |
 |---|---|
-| I can upload my CV and end with a confirmed profile I trust | **Partly done.** Upload, parsing, review, confirm, manual entry and versions all work against the Compose stack. The AI step is tested with the mock provider only, so a real CV hasn't been extracted yet. |
+| I can upload my CV and end with a confirmed profile I trust | **Partly done.** Upload, parsing, review, confirm, manual entry and versions all work against the Compose stack. The product owner's real CV has been extracted with Groq, but not yet reviewed and confirmed. |
 
 ## Features
 
@@ -18,9 +18,9 @@
 | Text extraction in a child process (timeout; 1 GB memory limit on Linux) | Implemented & tested |
 | Clear rejection of password-protected, corrupted, scanned (no text) and oversized files | Implemented & tested |
 | `cv.extract` background job (idempotent, one active run per CV, retries transient AI errors) | Implemented & tested |
-| AI extraction with Groq (default, GPT-OSS 120B, strict JSON schema, waits out rate limits) | Implemented, untested against the real API: **blocked (needs `GROQ_API_KEY`)**. Tested with a fake HTTP transport. |
+| AI extraction with Groq (default, GPT-OSS 120B, strict JSON schema, waits out rate limits) | Implemented & tested, also against the real API with a real CV |
 | AI extraction with Claude (`LLM_PROVIDER=anthropic`) | Implemented, untested: no successful real extraction yet |
-| Long CVs read in parts, with split roles rejoined | Implemented & tested (mock provider) |
+| Long CVs read in parts, with split roles rejoined | Implemented & tested |
 | Validation, one retry with the errors, clean failure that leaves the profile unchanged | Implemented & tested |
 | Quote check: drops extracted facts whose source passage isn't in the CV | Implemented & tested |
 | AI call log (`ai_calls`: model, prompt version, tokens, cost, latency) | Implemented & tested |
@@ -39,7 +39,9 @@ Nothing in development shows mocked data: `LLM_PROVIDER=mock` is refused unless 
 
 ## Latest check results
 
-**2026-12-19, after adding Groq:** Ruff and mypy clean, pytest **176 passed**, frontend lint and `tsc` clean, Vitest **53 passed**. Playwright and the manual checks below were not re-run.
+**2026-12-19, after adding Groq:** Ruff and mypy clean, pytest **180 passed**, frontend lint and `tsc` clean, Vitest **53 passed**. Playwright and the manual checks below were not re-run.
+
+Real CV (16,840 characters, 3 parts) on Groq's free plan: the last two trial runs with the final prompt and splitting found all 8 roles with their bullets, and the quote check dropped nothing (59 and 66 facts). Skills found outside the CV's skills list vary between runs. The saved extraction predates those fixes, because the trial runs used up the free daily limit.
 
 **2026-12-10:**
 
@@ -70,7 +72,9 @@ Nothing in development shows mocked data: `LLM_PROVIDER=mock` is refused unless 
 
 ## Known issues
 
-- **Real extraction needs `GROQ_API_KEY`** (free plan available). The prompt and the quote check haven't yet met a real CV.
+- **Groq's free plan allows 200,000 tokens a day**, about 10 reads of a long CV. After that a run fails with `ai_quota_exceeded`.
+- **The AI can miss facts.** The quote check catches invented facts, not omissions, so compare the review page with the CV.
+- **`test_failed_logins_are_limited_per_account` can fail** if it runs across a minute boundary, when the login limit's window resets. It passes on a re-run.
 - **Groq's free plan is slow for long CVs.** At 8,000 tokens per minute a long CV takes a few minutes, and the worker sends no emails meanwhile (ADR 0004).
 - **pypdf may jumble two-column PDF layouts.** The quote check stops that from producing invented facts, but fewer facts may be found. Try pdfplumber only if a real CV shows the problem.
 - **Re-running extraction replaces that CV's unreviewed facts**, including edits made to them without confirming. The UI warns before re-running.
@@ -81,5 +85,5 @@ Nothing in development shows mocked data: `LLM_PROVIDER=mock` is refused unless 
 
 ## Next step
 
-1. Add `GROQ_API_KEY` to `.env`, run `docker compose up -d`, and import your real CV. Check that the facts and their quotes are right, then record any prompt problems here.
+1. Use **Read again** on the real CV, then review and confirm its facts. Record any prompt problems here.
 2. Merge `feat/increment-2`, then plan Increment 3 (Jobs in).

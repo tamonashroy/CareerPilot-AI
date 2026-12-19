@@ -11,7 +11,7 @@ from app.ai.models import AICall
 from app.ai.provider import LLMError
 from app.core.config import get_settings
 from app.db.session import SessionFactory
-from app.profile.extraction import comparable, split_text
+from app.profile.extraction import comparable, is_quoted, split_text
 from app.profile.models import ExtractionRun
 from app.queue.models import BackgroundJob, JobStatus
 from tests.cv_files import CV_TEXT, make_docx, make_encrypted_pdf, make_pdf
@@ -382,3 +382,25 @@ async def test_a_cv_needing_too_many_parts_fails_clearly(
     run = (await client.get(f"/api/v1/profile/cv/{document['id']}")).json()["latest_run"]
     assert (run["status"], run["error_code"]) == ("failed", "ai_request_too_large")
     assert mock_ai.requests == []
+
+
+def test_quotes_match_across_pdf_line_breaks_but_not_when_words_change() -> None:
+    cv = "Built a system for real-\ntime risk assessment in fixed-income assets and more."
+    assert is_quoted("Built a system for real-time risk assessment", cv)
+    assert is_quoted("risk assessment in fixed-income assets.", cv)
+    assert not is_quoted("Led a system for real-time risk assessment", cv)
+    assert not is_quoted("Built a system for risk assessment", cv)
+    assert not is_quoted(".", cv)
+
+
+@pytest.mark.parametrize(
+    "dates", ["(Sep 2018 - Dec 2023)", "03/2019 \u2013 Present", "2018 to 2020"]
+)
+def test_a_role_heading_is_never_parted_from_its_bullets(dates: str) -> None:
+    bullets = "\n".join(f"Did thing number {n} for the team." for n in range(8))
+    # The blank line after the heading is a tempting but wrong place to cut.
+    role = f"Engineer\nAcme Ltd {dates}\n\n{bullets}\n"
+    for limit in range(420, 900, 7):
+        for part in split_text(role * 6, limit)[:-1]:
+            last_lines = [line for line in part.split("\n") if line.strip()][-2:]
+            assert all(line.startswith("Did thing") for line in last_lines), (limit, last_lines)

@@ -34,7 +34,7 @@ from app.storage import get_storage, new_key
 logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "cv_extract"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 # Each part can mean a minute's wait on a rate-limited plan, and the job must end in time.
 MAX_PARTS = 8
 # A part this short isn't split again when the AI's reply is cut off.
@@ -42,6 +42,12 @@ MIN_SPLIT_CHARS = 1500
 
 _DASHES = dict.fromkeys([0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2212], "-")
 _QUOTES = {0x2018: "'", 0x2019: "'", 0x201C: '"', 0x201D: '"'}
+# "2018 - 2023", "Sep 2018 to Dec 2023", "03/2019 - Present"
+_DATE_RANGE = re.compile(
+    r"\b(?:19|20)\d{2}\b\s*(?:[-\u2010-\u2015]|to|until)\s*"
+    r"(?:[a-z0-9./]{0,10}\s?(?:19|20)\d{2}\b|present|current|now|today|ongoing)",
+    re.IGNORECASE,
+)
 _BULLETS = re.compile("[\u2022\u25aa\u25cf\u25e6\u2023\u2043\u00b7]")
 
 
@@ -52,17 +58,28 @@ def comparable(value: str) -> str:
     return " ".join(value.casefold().split())
 
 
+def _quote_key(value: str) -> str:
+    """For finding a quote in the CV: also ignores all spacing, because PDFs break lines inside
+    hyphenated words ("real-" / "time"). The words and their order must still match exactly."""
+    return comparable(value).replace(" ", "")
+
+
+def is_quoted(quote: str, cv_text: str) -> bool:
+    # The AI may end a partial sentence with its own full stop.
+    key = _quote_key(quote).rstrip(".,;:")
+    return bool(key) and key in _quote_key(cv_text)
+
+
 def supported_facts(
     extraction: CvExtraction, cv_text: str
 ) -> tuple[list[tuple[Section, dict[str, Any], str]], int]:
     """Keeps facts whose source passage appears in the CV, without duplicates. Returns the kept
     facts and how many were dropped."""
-    haystack = comparable(cv_text)
     kept: list[tuple[Section, dict[str, Any], str]] = []
     seen: set[tuple[Section, str]] = set()
     dropped = 0
     for section, data, source_text in extraction.facts():
-        if comparable(source_text) not in haystack:
+        if not is_quoted(source_text, cv_text):
             dropped += 1
             continue
         key = (section, comparable(repr(sorted(data.items()))))
@@ -73,17 +90,40 @@ def supported_facts(
     return kept, dropped
 
 
+def _best_cut(text: str, limit: int) -> int:
+    """Where to end a part, in the second half of `limit`. The best place is just before a role
+    starts. The worst is inside a role's heading, which would part it from its bullets."""
+    lines = text.split("\n")
+    before_role: int | None = None
+    blank_line: int | None = None
+    line_break: int | None = None
+    position = 0
+    for index, line in enumerate(lines[:-1]):
+        position += len(line) + 1  # the start of the next line
+        if position > limit:
+            break
+        if position <= limit // 2:
+            continue
+        # A heading is usually a title line and then a line with the dates. Blank lines between
+        # them, which PDFs often have, don't count.
+        before = next((x for x in reversed(lines[: index + 1]) if x.strip()), "")
+        after = [x for x in lines[index + 1 : index + 6] if x.strip()][:2]
+        if _DATE_RANGE.search(before) or (after and _DATE_RANGE.search(after[0])):
+            continue
+        if len(after) == 2 and _DATE_RANGE.search(after[1]):
+            before_role = position
+        elif not line.strip():
+            blank_line = position
+        line_break = position
+    space = text.rfind(" ", limit // 2, limit)
+    return before_role or blank_line or line_break or (space if space > 0 else limit)
+
+
 def split_text(text: str, limit: int) -> list[str]:
-    """Cuts text into parts of at most `limit` characters, at a blank line if one is near the end
-    of the part, or else at a line break or space."""
+    """Cuts text into parts of at most `limit` characters, without losing any words."""
     parts: list[str] = []
     while len(text) > limit:
-        cut = limit
-        for separator in ("\n\n", "\n", " "):
-            found = text.rfind(separator, limit // 2, limit)
-            if found > 0:
-                cut = found
-                break
+        cut = _best_cut(text, limit)
         parts.append(text[:cut].strip())
         text = text[cut:].strip()
     return [part for part in [*parts, text] if part]
@@ -150,6 +190,11 @@ async def _extract(
         if previous_role:
             context = previous_role.model_dump_json(exclude={"highlights", "description"})
             message += "\n\n" + ai.data_block("previous_role", context)
+            message += (
+                "\n\nThis part follows straight on from the part that ended in <previous_role>. "
+                "Any duties or achievements before the first new role heading belong to that role: "
+                "return them as its highlights, in the first `experience` item."
+            )
         try:
             result = await ai.run_structured(
                 session_factory,

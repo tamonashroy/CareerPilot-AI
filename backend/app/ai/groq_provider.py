@@ -17,7 +17,8 @@ from app.ai.provider import LLMError, LLMRequest, LLMResponse, Message
 logger = logging.getLogger(__name__)
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
-MAX_WAITS = 4
+# The most time one call spends waiting. The waits Groq asks for can be short and repeated.
+MAX_TOTAL_WAIT_SECONDS = 180.0
 DEFAULT_WAIT_SECONDS = 30.0
 # A longer wait than this means a daily limit, not the per-minute one.
 MAX_WAIT_SECONDS = 90.0
@@ -171,7 +172,8 @@ class GroqProvider:
         async with httpx.AsyncClient(
             headers=self._headers, timeout=120.0, transport=self._transport
         ) as client:
-            for waits in range(MAX_WAITS + 1):
+            waited = 0.0
+            while True:
                 try:
                     response = await client.post(API_URL, json=payload)
                 except httpx.TransportError as exc:
@@ -189,7 +191,10 @@ class GroqProvider:
                         "The AI provider's usage limit is reached for now. Try again later.",
                         transient=False,
                     )
-                if waits < MAX_WAITS:
-                    logger.info("ai_rate_limit_wait", extra={"wait_seconds": wait})
-                    await asyncio.sleep(wait)
-        raise LLMError("ai_rate_limited", "The AI provider is rate limiting us.", transient=True)
+                if waited + wait > MAX_TOTAL_WAIT_SECONDS:
+                    raise LLMError(
+                        "ai_rate_limited", "The AI provider is rate limiting us.", transient=True
+                    )
+                logger.info("ai_rate_limit_wait", extra={"wait_seconds": wait})
+                await asyncio.sleep(wait)
+                waited += wait

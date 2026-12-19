@@ -97,7 +97,7 @@ async def test_a_full_part_and_its_correction_fit_the_free_plan() -> None:
         return _ok()
 
     provider = _provider(handler)
-    system = load_prompt("cv_extract", "v2").system
+    system = load_prompt("cv_extract", "v3").system
     part = Message("user", "x" * provider.max_part_chars)
     rejected = Message("assistant", "y" * 10_000)
     for messages in ([part], [part, rejected, Message("user", "Fix these errors")]):
@@ -119,7 +119,7 @@ async def test_gives_up_waiting_eventually(sleeps: list[float]) -> None:
     with pytest.raises(LLMError) as caught:
         await _provider(lambda _: httpx.Response(429)).complete_json(_request())
     assert (caught.value.code, caught.value.transient) == ("ai_rate_limited", True)
-    assert len(sleeps) == 4
+    assert sum(sleeps) == 180
 
 
 async def test_a_daily_limit_fails_at_once(sleeps: list[float]) -> None:

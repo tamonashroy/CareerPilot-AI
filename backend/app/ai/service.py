@@ -147,7 +147,7 @@ async def run_structured[ModelT: BaseModel](
             )
             logger.warning(
                 "ai_output_invalid",
-                extra={"purpose": purpose, "attempt": attempt, "error_count": len(errors)},
+                extra={"purpose": purpose, "attempt": attempt, "errors": errors},
             )
             messages.append(Message("assistant", response.text))
             messages.append(
