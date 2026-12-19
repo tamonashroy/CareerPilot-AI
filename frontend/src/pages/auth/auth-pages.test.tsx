@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import { apiErrorResponse, jsonResponse, ME, mockApi, renderRoute } from "@/test/render";
 
 const signedIn = { "GET /api/v1/auth/me": () => jsonResponse(ME) };
+const emptyProfile = {
+  "GET /api/v1/profile": () => jsonResponse({ version: null, facts: [], pending_review: 0 }),
+};
 
 describe("routing by session", () => {
   it("sends a signed-out visitor from / to sign in", async () => {
@@ -19,13 +22,10 @@ describe("routing by session", () => {
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 
-  it("sends a signed-in user from sign in to their account", async () => {
-    mockApi({
-      ...signedIn,
-      "GET /api/v1/account/sessions": () => jsonResponse({ items: [] }),
-    });
+  it("sends a signed-in user from sign in to their profile", async () => {
+    mockApi({ ...signedIn, ...emptyProfile });
     renderRoute("/login");
-    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Your profile" })).toBeInTheDocument();
   });
 
   it("shows an error with a retry when the session can't be checked", async () => {
@@ -81,7 +81,7 @@ describe("LoginPage", () => {
     expect(resend?.[1]?.body).toBe(JSON.stringify({ email: "ada@example.com" }));
   });
 
-  it("signs in and goes to the account page", async () => {
+  it("signs in and goes to the profile page", async () => {
     let signedInNow = false;
     mockApi({
       "GET /api/v1/auth/me": () =>
@@ -90,14 +90,14 @@ describe("LoginPage", () => {
         signedInNow = true;
         return jsonResponse(ME);
       },
-      "GET /api/v1/account/sessions": () => jsonResponse({ items: [] }),
+      ...emptyProfile,
     });
     renderRoute("/login");
     await userEvent.type(await screen.findByLabelText("Email"), "ada@example.com");
     await userEvent.type(screen.getByLabelText("Password"), "correct password");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
-    expect(await screen.findByText("No active sessions.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Your profile" })).toBeInTheDocument();
+    expect(await screen.findByText("No confirmed facts yet.")).toBeInTheDocument();
   });
 
   it("shows Google only when it's set up, and reports a failed attempt", async () => {

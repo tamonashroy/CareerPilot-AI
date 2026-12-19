@@ -17,6 +17,7 @@ from app.auth.passwords import hash_password, needs_rehash, verify_password
 from app.auth.sessions import delete_all_sessions, now
 from app.auth.tokens import hash_token
 from app.core.errors import AppError
+from app.profile import service as profile_service
 
 logger = logging.getLogger(__name__)
 
@@ -211,4 +212,5 @@ async def delete_account(
 
     await db.execute(delete(User).where(User.id == user.id))
     await db.commit()
+    await profile_service.delete_owner_files(user.id)
     logger.info("account_deleted", extra={"user_id": str(user.id)})

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { ApiError, apiDelete, apiGet, apiPost } from "@/lib/api";
+import { ApiError, apiDelete, apiGet, apiPost, dispositionFilename } from "@/lib/api";
 import { apiErrorResponse, jsonResponse, mockApi } from "@/test/render";
 
 const schema = z.object({ value: z.number() });
@@ -109,5 +109,15 @@ describe("writes and CSRF", () => {
     document.cookie = "cp_csrf=fine";
     mockApi({ "DELETE /x": () => new Response(null, { status: 204 }) });
     await expect(apiDelete("/x")).resolves.toBeUndefined();
+  });
+});
+
+describe("dispositionFilename", () => {
+  it("prefers the UTF-8 form and falls back to the plain one", () => {
+    expect(dispositionFilename("attachment; filename*=UTF-8''Ada%20CV%20%C3%A9.pdf")).toBe(
+      "Ada CV é.pdf",
+    );
+    expect(dispositionFilename('attachment; filename="export.json"')).toBe("export.json");
+    expect(dispositionFilename("attachment")).toBeNull();
   });
 });

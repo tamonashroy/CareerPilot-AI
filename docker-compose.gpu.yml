@@ -1,0 +1,11 @@
+# Runs Ollama on an NVIDIA GPU, which is many times faster. Use it together with the main file:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

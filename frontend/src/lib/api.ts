@@ -35,7 +35,7 @@ export const CSRF_COOKIE = "cp_csrf";
 export const CSRF_HEADER = "X-CSRF-Token";
 const CSRF_PATH = "/api/v1/auth/csrf";
 
-type Method = "GET" | "POST" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 async function readJson(response: Response): Promise<unknown> {
   try {
@@ -55,7 +55,9 @@ function readCookie(name: string): string | null {
 
 async function send(method: Method, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isForm = body instanceof FormData;
+  // The browser sets a multipart Content-Type, with its boundary, for FormData.
+  if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
   if (method !== "GET") {
     const token = readCookie(CSRF_COOKIE);
     if (token) headers[CSRF_HEADER] = token;
@@ -65,7 +67,7 @@ async function send(method: Method, path: string, body?: unknown): Promise<Respo
       method,
       credentials: "same-origin",
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "network_error", "Could not reach the server.");
@@ -135,15 +137,41 @@ export const apiGet = <T>(path: string, schema: z.ZodType<T>) => request("GET", 
 export const apiPost = <T>(path: string, schema: z.ZodType<T> | null, body?: unknown) =>
   request("POST", path, schema, body);
 
+export const apiPut = <T>(path: string, schema: z.ZodType<T>, body?: unknown) =>
+  request("PUT", path, schema, body);
+
+export const apiPatch = <T>(path: string, schema: z.ZodType<T>, body?: unknown) =>
+  request("PATCH", path, schema, body);
+
 export const apiDelete = (path: string, body?: unknown) =>
   request<void>("DELETE", path, null, body);
+
+/** Uploads one file as multipart form data, in the field the endpoint expects. */
+export const apiUpload = <T>(path: string, schema: z.ZodType<T>, file: File, field = "file") => {
+  const form = new FormData();
+  form.append(field, file);
+  return request("POST", path, schema, form);
+};
+
+/** The filename from a Content-Disposition header, preferring the UTF-8 `filename*` form. */
+export function dispositionFilename(disposition: string): string | null {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      // fall through to the plain form
+    }
+  }
+  return /filename="([^"]+)"/.exec(disposition)?.[1] ?? null;
+}
 
 /** Downloads a GET response as a file, using the filename the server suggests. */
 export async function apiDownload(path: string, fallbackName: string): Promise<void> {
   const response = await send("GET", path);
   if (!response.ok) throw await toError(response);
   const disposition = response.headers.get("Content-Disposition") ?? "";
-  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
+  const name = dispositionFilename(disposition) ?? fallbackName;
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement("a");
   link.href = url;

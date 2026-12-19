@@ -103,7 +103,7 @@ async def test_secure_headers(client: AsyncClient) -> None:
 
 
 async def test_hsts_only_in_production() -> None:
-    app = _test_app(_settings(app_env="production"))
+    app = _test_app(_settings(app_env="production", llm_provider="anthropic"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
         headers = (await client.get("/health")).headers
     assert "max-age" in headers["Strict-Transport-Security"]

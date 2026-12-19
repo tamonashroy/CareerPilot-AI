@@ -39,11 +39,11 @@ export function RequireAuth() {
   return <Outlet />;
 }
 
-/** Sign-in and sign-up pages: a signed-in user goes straight to their account. */
+/** Sign-in and sign-up pages: a signed-in user goes straight to their profile. */
 export function GuestOnly() {
   const session = useSession();
   if (session.isPending) return <PageLoading />;
-  if (session.data) return <Navigate to="/account" replace />;
+  if (session.data) return <Navigate to="/profile" replace />;
   return <Outlet />;
 }
 
@@ -52,5 +52,5 @@ export function HomeRedirect() {
   if (session.isPending) return <PageLoading />;
   if (session.isError)
     return <SessionError error={session.error} retry={() => void session.refetch()} />;
-  return <Navigate to={session.data ? "/account" : "/login"} replace />;
+  return <Navigate to={session.data ? "/profile" : "/login"} replace />;
 }

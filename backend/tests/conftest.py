@@ -6,7 +6,8 @@ CI, they fail instead, so a missing database can't produce a false green.
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
+import tempfile
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,13 @@ os.environ["APP_ENV"] = "test"
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-0123456789"
 os.environ["APP_BASE_URL"] = "http://app.test"
 os.environ.setdefault("GOOGLE_CLIENT_ID", "")
+os.environ["LLM_PROVIDER"] = "mock"
+os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["GROQ_API_KEY"] = ""
+os.environ["STORAGE_DIR"] = tempfile.mkdtemp(prefix="careerpilot-test-storage-")
 
+from app.ai.mock_provider import MockProvider  # noqa: E402
+from app.ai.service import get_provider  # noqa: E402
 from app.db.session import SessionFactory  # noqa: E402
 from app.email import sender as email_sender  # noqa: E402
 from app.main import create_app  # noqa: E402
@@ -78,7 +85,10 @@ async def session_factory(db_engine: AsyncEngine) -> SessionFactory:
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     async with factory.begin() as session:
         await session.execute(
-            text("TRUNCATE background_jobs, rate_limit_buckets, users RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE background_jobs, rate_limit_buckets, ai_calls, users "
+                "RESTART IDENTITY CASCADE"
+            )
         )
     return factory
 
@@ -109,3 +119,13 @@ async def accounts(
     created = Accounts(app, session_factory, outbox)
     yield created
     await created.close()
+
+
+@pytest.fixture
+def mock_ai() -> Iterator[MockProvider]:
+    """The test provider, emptied before and after each test."""
+    provider = get_provider()
+    assert isinstance(provider, MockProvider)
+    provider.script()
+    yield provider
+    provider.script()

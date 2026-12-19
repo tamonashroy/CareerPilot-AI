@@ -10,6 +10,10 @@ flowchart LR
     api -- "accounts, sessions, enqueue emails" --> db[("db<br/>PostgreSQL 16 + pgvector")]
     worker["worker<br/>app.queue.worker"] -- "claim, complete, reclaim" --> db
     worker -- "account emails" --> email["EmailSender<br/>console in development"]
+    api -- "CV originals" --> storage[("Storage<br/>local disk volume")]
+    worker -- "read CV, save text" --> storage
+    worker -- "parse in a child process" --> parser["app.profile.parse<br/>pypdf, python-docx"]
+    worker -- "structured extraction" --> claude["LLMProvider<br/>Ollama, Groq or Anthropic"]
     api -- "OpenID Connect" --> google["Google"]
     migrate["migrate<br/>one-shot Alembic"] -- schema --> db
 ```
@@ -20,8 +24,10 @@ flowchart LR
 |---|---|
 | `db` | PostgreSQL 16 with pgvector available. Data lives in a named volume. |
 | `migrate` | Runs `alembic upgrade head` once and exits. `api` and `worker` wait for it to succeed. |
-| `api` | FastAPI app (`app.asgi:app`). |
-| `worker` | Polls the job queue and runs one job at a time. |
+| `api` | FastAPI app (`app.asgi:app`). Writes uploaded CVs to the `cv-storage` volume. |
+| `worker` | Polls the job queue and runs one job at a time. Shares the `cv-storage` volume with `api`. |
+| `ollama` | Runs the local AI model. Starts only with `LLM_PROVIDER=ollama`. Not published. |
+| `ollama-pull` | Downloads the model into a volume once, then exits. |
 | `web` | Vite dev server for the React app. There's no production frontend image yet. |
 
 All published ports bind to `127.0.0.1`.
@@ -40,6 +46,9 @@ All published ports bind to `127.0.0.1`.
 | `app/features/` | The `features` tables and the `require_feature()` dependency |
 | `app/email/` | The `EmailSender` interface and the development console sender |
 | `app/queue/` | Job model, queue service, handlers, worker |
+| `app/storage/` | The `Storage` interface and its local-disk implementation |
+| `app/ai/` | `LLMProvider` (Ollama by default, Groq, Anthropic, and a test-only mock), `run_structured()` with validation and one retry, pricing, `ai_calls` log, versioned prompts in `prompts/` |
+| `app/profile/` | CV upload checks, the parser child process, the `cv.extract` job, facts, skill links, versions and their endpoints |
 | `app/cli.py` | Operator commands: `make-admin`, `prune-auth`, and the sample job |
 | `alembic/` | Migrations |
 
@@ -80,6 +89,35 @@ sequenceDiagram
     A-->>B: Set-Cookie cp_session, cp_csrf
 ```
 
+## Profile and CV extraction
+
+See [ADR 0003](adr/0003-profile-and-ai.md) for the reasons behind these rules.
+
+- **Facts:** `profile_facts` holds every section. `data` is validated by the section's Pydantic model; `source` is `cv`, `manual` or `voice`, and `status` is `extracted` or `confirmed`. Only confirmed facts count as the profile. Manual entries are confirmed on creation.
+- **Versions:** every change to the confirmed profile writes a full snapshot to `profile_versions` in the same transaction (`profile.service._record_version`).
+- **Skill evidence:** `profile_fact_links` connects a confirmed skill to the confirmed facts that support it.
+- **Untrusted input:** the request checks the size (10 MB) and the type by magic bytes. Everything else (encryption, corruption, scanned images) is detected by the parser, which runs in a child process with a timeout and a memory limit. The CV text reaches the AI only inside a `<cv_document>` data block.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as API
+    participant W as Worker
+    participant P as Parser process
+    participant C as Claude
+    B->>A: POST /profile/cv (multipart)
+    A->>A: size + magic-byte check, store original, queue cv.extract
+    A-->>B: 202 document (run queued)
+    W->>P: parse(pdf|docx) with timeout
+    P-->>W: text, or password_protected / file_corrupted / no_text
+    W->>C: system prompt + <cv_document>text</cv_document>, JSON schema
+    C-->>W: JSON
+    W->>W: Pydantic validation (one retry with errors), drop items whose quote isn't in the CV
+    W->>W: replace this CV's unreviewed facts in one transaction
+    B->>A: GET /profile/cv/{id} (polling) → review screen
+    B->>A: POST /profile/facts/confirm → new profile version
+```
+
 ## Job queue
 
 Jobs live in the `background_jobs` table. `enqueue` joins the caller's transaction, so a job commits together with the change that created it.
@@ -106,10 +144,10 @@ stateDiagram-v2
 
 ## Frontend
 
-React, TypeScript, Vite, Tailwind and shadcn/ui-style components, with React Router and TanStack Query. `src/lib/api.ts` is the single API client: it validates responses with Zod and turns every failure into an `ApiError`. Writes send the CSRF token from the `cp_csrf` cookie, fetching one first if needed and retrying once if it's stale. `useSession()` holds the signed-in user, and route guards send visitors to sign-in or to their account. Pages: sign-in, sign-up, email confirmation, forgot and reset password, account (sessions, data export, deletion), and System status at `/status`.
+React, TypeScript, Vite, Tailwind and shadcn/ui-style components, with React Router and TanStack Query. `src/lib/api.ts` is the single API client: it validates responses with Zod and turns every failure into an `ApiError`. Writes send the CSRF token from the `cp_csrf` cookie, fetching one first if needed and retrying once if it's stale. `useSession()` holds the signed-in user, and route guards send visitors to sign-in or to their profile. Pages: sign-in, sign-up, email confirmation, forgot and reset password, profile (`/profile`: confirmed facts with inline add, edit, delete and skill evidence), CV import (`/profile/import`: upload, and status that updates while a CV is read), review (`/profile/review`: each extracted fact beside its CV passage), history (`/profile/history`), account (sessions, data export, deletion), and System status at `/status`.
 
 ## CI
 
-GitHub Actions runs three jobs on every push and pull request: `backend` (Ruff, mypy, pytest on real PostgreSQL), `frontend` (ESLint, Prettier, `tsc`, Vitest, build) and `compose-smoke` (builds and starts the full stack, runs the sample job, then runs the Playwright sign-up and sign-in flow, reading the verification link from the worker's log).
+GitHub Actions runs three jobs on every push and pull request: `backend` (Ruff, mypy, pytest on real PostgreSQL), `frontend` (ESLint, Prettier, `tsc`, Vitest, build) and `compose-smoke` (builds and starts the full stack, runs the sample job, then runs the Playwright flows (sign-up and sign-in; building a profile by hand), reading verification links from the worker's log).
 
 See [ADR 0001](adr/0001-stack-choices.md) for why these choices were made.
